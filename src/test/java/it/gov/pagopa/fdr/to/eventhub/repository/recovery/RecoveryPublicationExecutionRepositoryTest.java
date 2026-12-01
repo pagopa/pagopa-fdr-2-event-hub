@@ -66,6 +66,30 @@ class RecoveryPublicationExecutionRepositoryTest {
   private final RecoveryPublicationExecutionRepository repository =
       new RecoveryPublicationExecutionRepository(client, mapper);
 
+  @Test
+  void shouldReuseSentXmlExecutionWhenAnotherPostgresRevisionFindsTheSameSession() {
+    var base = pending().source();
+    var xml = new RecoveryPublicationSource(base.candidate(),
+        new RecoveryBlobSnapshot("fdr1-flows", "same-session.xml.zip", "etag", 100, Map.of()),
+        RecoveryPublicationSource.SourceType.FDR1_XML, base.sessionId(), base.eventFlowDate(), true);
+    var first = new RecoveryPublicationExecution(JOB_ID, DAY, xml,
+        RecoveryPublicationExecution.Status.PENDING, null, null, NOW, NOW);
+    var sent = first.startSending(ATTEMPT_ID, NOW).markSent(8, 1, NOW);
+    var c = xml.candidate();
+    var nextCandidate = new RecoveryFlowCandidate(c.flowId() + 1, c.name(), c.revision() + 1,
+        c.pspDomainId(), c.orgDomainId(), c.flowDate());
+    var alias = new RecoveryPublicationSource(nextCandidate, xml.blob(), xml.sourceType(),
+        xml.sessionId(), xml.eventFlowDate(), true);
+    var requested = new RecoveryPublicationExecution(JOB_ID, DAY, alias,
+        RecoveryPublicationExecution.Status.PENDING, null, null, NOW, NOW);
+    var conflict = storageError(409, "EntityAlreadyExists");
+    doThrow(conflict).when(client).createEntityWithResponse(any(TableEntity.class), eq(TIMEOUT), eq(Context.NONE));
+    when(client.getEntityWithResponse(eq(first.partitionKey()), eq(first.rowKey()), isNull(),
+        eq(TIMEOUT), eq(Context.NONE)))
+        .thenReturn(new SimpleResponse<>(null, 200, new HttpHeaders(), withEtag(sent)));
+    assertEquals(sent, repository.createOrRead(requested).execution());
+  }
+
   @ParameterizedTest
   @EnumSource(RecoveryPublicationExecution.Status.class)
   void shouldRoundTripEveryExecutionStatus(

@@ -71,6 +71,32 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
       List.of(item(candidate(1L)), item(candidate(2L)));
 
   @Test
+  void shouldCountOnceBeforeCreatingTheDayAndReuseTheSavedTotal() throws Exception {
+    var counted = initial.withTotalCandidateCount(188L);
+    when(checkpoints.find(JOB_ID, DAY)).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(stored(counted, "etag")));
+    when(flows.countCandidates(DAY)).thenReturn(188L);
+    var serviceWithCount = new RecoveryPersistedPublicationDiscoveryService(
+        flows, pages, checkpoints, 2, true);
+    assertEquals(188L, serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    assertEquals(188L, serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    verify(flows, times(1)).countCandidates(DAY);
+    verify(checkpoints).create(counted);
+  }
+
+  @Test
+  void shouldKeepRecoveryAvailableWhenOptionalCountTimesOut() throws Exception {
+    when(checkpoints.find(JOB_ID, DAY)).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(stored(initial, "etag")));
+    when(flows.countCandidates(DAY)).thenThrow(new java.sql.SQLTimeoutException("count timeout"));
+    var serviceWithCount = new RecoveryPersistedPublicationDiscoveryService(
+        flows, pages, checkpoints, 2, true);
+    org.junit.jupiter.api.Assertions.assertNull(
+        serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    verify(checkpoints).create(initial);
+  }
+
+  @Test
   void shouldCreateMissingCheckpointAndCompleteEmptyDay()
       throws Exception {
 
@@ -556,7 +582,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     when(jsonVerifier.verify(second)).thenReturn(secondJson);
     when(xmlBlobs.listCandidates(second)).thenReturn(List.of());
 
-    var secondSource = sourceMapper.map(secondJson);
+    var secondSource = sourceMapper.map(secondJson).scopedToSession();
 
     var secondComparison =
         new RecoveryPublicationPresenceIndex.Comparison(
@@ -676,7 +702,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     order.verify(checkpoints).update(completed, "etag-2");
 
     verify(xmlBlobs, times(1)).listCandidates(first);
-    verify(xmlBlobs, times(1)).listCandidates(second);
+    verify(xmlBlobs, org.mockito.Mockito.never()).listCandidates(second);
 
     verify(presence, times(1))
         .compare(DAY, List.of(secondSource));

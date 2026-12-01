@@ -36,6 +36,22 @@ class RecoveryFlowRepositoryTest {
   private final RecoveryFlowRepository repository =
       new RecoveryFlowRepository(dataSource, 60);
 
+  @Test
+  void shouldCountDistinctExistingCandidatesUsingBoundedDailyQuery() throws Exception {
+    when(resultSet.next()).thenReturn(true);
+    when(resultSet.getLong(1)).thenReturn(188L);
+    assertEquals(188L, repository.countCandidates(DAY));
+    var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(connection).prepareStatement(sql.capture());
+    assertTrue(sql.getValue().contains("SELECT DISTINCT p.flow_id, p.flow_date"));
+    assertTrue(sql.getValue().contains("f.date = k.flow_date"));
+    assertTrue(sql.getValue().contains("OFFSET 0"));
+    verify(statement).setObject(1, DAY.atStartOfDay());
+    verify(statement).setObject(2, DAY.plusDays(1).atStartOfDay());
+    verify(statement).setQueryTimeout(60);
+    verify(connection).close();
+  }
+
   @BeforeEach
   void setUp() throws SQLException {
     when(dataSource.getConnection()).thenReturn(connection);

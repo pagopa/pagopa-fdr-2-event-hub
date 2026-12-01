@@ -61,6 +61,56 @@ class RecoveryPublicationExecutionDayServiceTest {
           checkpoints, pages, executions, PAGE_SIZE);
 
   @Test
+  void shouldNotCountOrExecuteTheSameSessionTwiceAcrossCandidates() throws Exception {
+    var base = absent(1L);
+    var original = ((RecoveryPublicationDiscoveryItem.Compared) base.outcome()).source();
+    var xml = new RecoveryPublicationSource(base.candidate(),
+        new RecoveryBlobSnapshot("fdr1-flows", "same.xml.zip", "etag", 100, Map.of()),
+        RecoveryPublicationSource.SourceType.FDR1_XML, original.sessionId(), original.eventFlowDate(), true);
+    var c = base.candidate();
+    var next = new RecoveryFlowCandidate(2L, c.name(), c.revision() + 1,
+        c.pspDomainId(), c.orgDomainId(), c.flowDate());
+    var alias = new RecoveryPublicationSource(next, xml.blob(), xml.sourceType(), xml.sessionId(),
+        xml.eventFlowDate(), true);
+    var first = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, base.candidate(),
+        new RecoveryPublicationDiscoveryItem.Publications(List.of(
+            new RecoveryPublicationDiscoveryItem.Compared(xml, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0))));
+    var second = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, next,
+        new RecoveryPublicationDiscoveryItem.Publications(List.of(
+            new RecoveryPublicationDiscoveryItem.Compared(alias, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0))));
+    stubDay(List.of(first, second));
+    stubSuccessfulExecutions();
+    var result = service.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
+    assertEquals(RecoveryPublicationExecutionDayService.Status.COMPLETED, result.status());
+    assertEquals(1, result.sentPublications());
+    assertEquals(1, result.examinedPublications());
+    assertEquals(2, result.lastExaminedFlowId());
+    verify(executions, org.mockito.Mockito.times(1)).execute(any(), any());
+  }
+
+  @Test
+  void shouldExecuteEveryAbsentSessionWithinOneCandidate() throws Exception {
+    var base = absent(1L);
+    var original = ((RecoveryPublicationDiscoveryItem.Compared) base.outcome()).source();
+    var xml = new RecoveryPublicationSource(original.candidate(),
+        new RecoveryBlobSnapshot("fdr1-flows", "original.xml.zip", "etag", 100, Map.of()),
+        RecoveryPublicationSource.SourceType.FDR1_XML, original.sessionId(), original.eventFlowDate(), true);
+    var second = new RecoveryPublicationSource(xml.candidate(), xml.blob(), xml.sourceType(),
+        "22222222-2222-4222-8222-222222222222", xml.eventFlowDate(), true);
+    var group = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, base.candidate(),
+        new RecoveryPublicationDiscoveryItem.Publications(List.of(
+            new RecoveryPublicationDiscoveryItem.Compared(xml, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0),
+            new RecoveryPublicationDiscoveryItem.Compared(second, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0))));
+    stubDay(List.of(group));
+    stubSuccessfulExecutions();
+    var result = service.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
+    assertEquals(RecoveryPublicationExecutionDayService.Status.COMPLETED, result.status());
+    assertEquals(2, result.sentPublications());
+    assertEquals(1, result.lastExaminedFlowId());
+    for (var item : group.publicationItems()) verify(executions).execute(item, OWNERSHIP_HELD);
+  }
+
+  @Test
   void shouldExecuteAbsentPublicationsAcrossPages() throws Exception {
     var first = absent(1L);
     var present =

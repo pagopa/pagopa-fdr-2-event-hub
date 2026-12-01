@@ -124,3 +124,29 @@ quindi prosegue con la pagina successiva.
 letti da Azure Table Storage quando la coda interna del dispatcher è vuota.
 
 La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I valori configurati sono 100 in UAT e 500 in PROD. ADX e le letture degli item rimangono suddivisi in batch da massimo 100; anche la pagina di esecuzione del recupero è limitata a 100. Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+
+## Selezione delle sorgenti e pubblicazioni XML multiple
+
+Per ogni revisione letta da PostgreSQL, un JSON FDR3 verificato ha la precedenza,
+indipendentemente dal valore `elaborate=true/false`.
+Un JSON presente ma non valido rimane `JSON_UNRESOLVED`; il fallback XML viene
+eseguito quando il JSON della revisione è assente.
+
+Nel fallback vengono considerate tutte le pubblicazioni XML compatibili con sessioni
+distinte. Le pubblicazioni XML senza pagamenti della giornata richiesta vengono escluse;
+se nessuna contiene pagamenti pertinenti, il candidato resta `XML_NO_PAYMENTS_FOR_DAY`.
+Due blob compatibili con la stessa sessione rimangono `CONFLICTING_SESSION`: non si
+sceglie arbitrariamente tra snapshot diversi della stessa pubblicazione.
+
+Per i nuovi item, la chiave di esecuzione `EXECUTION_PUBLICATION_<hash>` identifica
+nome flusso, PSP, dominio e UUID della sessione, all'interno del job e della giornata.
+
+Creare un nuovo job per rivalutare gli `UNRESOLVED` di una discovery precedente:
+`resume` mantiene quanto già persistito.
+
+## Totale giornaliero dei candidati
+
+Con `RECOVERY_DISCOVERY_COUNT_ENABLED=true` il worker esegue un conteggio iniziale
+per ogni nuova giornata del job, prima delle pagine di discovery. Il valore è
+abilitato nei values Helm DEV/UAT/PROD di questo intervento; il default del codice,
+in assenza della variabile, è `false`.

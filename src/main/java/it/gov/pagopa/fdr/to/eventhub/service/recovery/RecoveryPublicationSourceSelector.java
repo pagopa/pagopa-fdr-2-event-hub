@@ -9,16 +9,24 @@ public final class RecoveryPublicationSourceSelector {
     JSON_UNRESOLVED,
     XML_UNRESOLVED,
     CONFLICTING_ORIGINS,
-    ORIGIN_UNDETERMINED
+    ORIGIN_UNDETERMINED,
+    XML_NO_PAYMENTS_FOR_DAY,
+    CONFLICTING_SESSION
   }
 
-  public sealed interface Selection permits Selected, Unresolved {
+  public sealed interface Selection permits Selected, Unresolved, SelectedPublications {
   }
 
   public record Selected(
       RecoveryPublicationSource source,
       RecoveryPublicationSourceInspector.Inspection evidence)
       implements Selection {
+  }
+
+  public record SelectedPublications(
+      java.util.List<RecoveryPublicationSource> sources,
+      RecoveryPublicationSourceInspector.Inspection evidence) implements Selection {
+    public SelectedPublications { sources = java.util.List.copyOf(sources); }
   }
 
   public record Unresolved(
@@ -40,76 +48,36 @@ public final class RecoveryPublicationSourceSelector {
 
     Objects.requireNonNull(inspection, "inspection is required");
 
-    var blockingReason = blockingReason(inspection);
-
-    if (blockingReason != null) {
-      return new Unresolved(blockingReason, inspection);
+    if (inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.Verified json) {
+      return new Selected(mapper.map(json).scopedToSession(), inspection);
+    }
+    if (!(inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
+      return new Unresolved(UnresolvedReason.JSON_UNRESOLVED, inspection);
     }
 
-    var json =
-        inspection.fdr3()
-                instanceof RecoveryFdr3SourceVerifier.Verified verified
-            ? verified
-            : null;
-
-    var xml =
-        inspection.fdr1()
-                instanceof RecoveryFdr1SourceResolver.Resolved resolved
-            ? resolved
-            : null;
-
-    boolean jsonOriginal =
-        json != null && json.metadata().elaborate();
-
-    boolean xmlOriginal =
-        xml != null && xml.source().metadata().elaborate();
-
-    if (jsonOriginal && xmlOriginal) {
-      return new Unresolved(
-          UnresolvedReason.CONFLICTING_ORIGINS, inspection);
+    java.util.List<RecoveryFdr1SourceVerifier.Inspected> matches;
+    if (inspection.fdr1() instanceof RecoveryFdr1SourceResolver.Resolved xml) {
+      matches = java.util.List.of(xml.source());
+    } else if (inspection.fdr1() instanceof RecoveryFdr1SourceResolver.Unresolved xml
+        && xml.reason() == RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH) {
+      matches = xml.inspections().stream()
+          .filter(RecoveryFdr1SourceVerifier.Inspected.class::isInstance)
+          .map(RecoveryFdr1SourceVerifier.Inspected.class::cast)
+          .filter(x -> x.source().comparison().matches()).toList();
+    } else {
+      return new Unresolved(UnresolvedReason.XML_UNRESOLVED, inspection);
     }
-
-    if (jsonOriginal) {
-      return new Selected(mapper.map(json), inspection);
-    }
-
-    if (xmlOriginal) {
-      return new Selected(mapper.map(xml), inspection);
-    }
-
-    return new Unresolved(
-        UnresolvedReason.ORIGIN_UNDETERMINED, inspection);
-  }
-
-  private static UnresolvedReason blockingReason(
-      RecoveryPublicationSourceInspector.Inspection inspection) {
-
-    boolean jsonVerified =
-        inspection.fdr3()
-            instanceof RecoveryFdr3SourceVerifier.Verified;
-
-    boolean jsonMissing =
-        inspection.fdr3()
-            instanceof RecoveryFdr3SourceVerifier.BlobMissing;
-
-    if (!jsonVerified && !jsonMissing) {
-      return UnresolvedReason.JSON_UNRESOLVED;
-    }
-
-    if (inspection.fdr1()
-        instanceof RecoveryFdr1SourceResolver.Unresolved unresolved) {
-
-      boolean noCompatibleXml =
-          unresolved.reason()
-                  == RecoveryFdr1SourceResolver.UnresolvedReason.NO_CANDIDATES
-              || unresolved.reason()
-                  == RecoveryFdr1SourceResolver.UnresolvedReason.NO_MATCH;
-
-      if (!noCompatibleXml) {
-        return UnresolvedReason.XML_UNRESOLVED;
+    var sessions = new java.util.HashSet<java.util.UUID>();
+    var sources = new java.util.ArrayList<RecoveryPublicationSource>();
+    for (var match : matches) {
+      var source = mapper.map(new RecoveryFdr1SourceResolver.Resolved(match)).scopedToSession();
+      if (!sessions.add(java.util.UUID.fromString(source.sessionId()))) {
+        return new Unresolved(UnresolvedReason.CONFLICTING_SESSION, inspection);
       }
+      sources.add(source);
     }
-
-    return null;
+    if (sources.isEmpty()) return new Unresolved(UnresolvedReason.XML_UNRESOLVED, inspection);
+    sources.sort(java.util.Comparator.comparing(RecoveryPublicationSource::sessionId));
+    return new SelectedPublications(sources, inspection);
   }
 }

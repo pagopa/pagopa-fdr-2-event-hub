@@ -20,7 +20,6 @@ public final class RecoveryPublicationSourceInspector {
 
   private final RecoveryFdr3SourceVerifier fdr3Verifier;
   private final RecoveryFdr1SourceResolver fdr1Resolver;
-  private final RecoveryFdr1ContentResolver contentResolver;
 
   public RecoveryPublicationSourceInspector(
       RecoveryFdr3SourceVerifier fdr3Verifier,
@@ -42,7 +41,7 @@ public final class RecoveryPublicationSourceInspector {
         Objects.requireNonNull(
             fdr1Resolver, "fdr1Resolver is required");
 
-    this.contentResolver = contentResolver;
+    // The third parameter is retained for source compatibility; JSON now takes precedence.
   }
 
   public Inspection inspect(RecoveryFlowCandidate candidate)
@@ -51,14 +50,12 @@ public final class RecoveryPublicationSourceInspector {
     Objects.requireNonNull(candidate, "candidate is required");
 
     var fdr3 = fdr3Verifier.verify(candidate);
-    var fdr1 = fdr1Resolver.resolve(candidate);
-
-    if (contentResolver != null
-        && fdr3 instanceof RecoveryFdr3SourceVerifier.Verified verified
-        && fdr1 instanceof RecoveryFdr1SourceResolver.Unresolved unresolved) {
-
-      fdr1 = contentResolver.resolve(verified, unresolved);
+    // A verified revision-specific JSON is authoritative, regardless of elaborate.
+    // Do not list/download XML blobs or let their errors block this candidate.
+    if (!(fdr3 instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
+      return new Inspection(candidate, fdr3, new RecoveryFdr1SourceResolver.NotRequired());
     }
+    var fdr1 = fdr1Resolver.resolve(candidate);
 
     return new Inspection(candidate, fdr3, fdr1);
   }

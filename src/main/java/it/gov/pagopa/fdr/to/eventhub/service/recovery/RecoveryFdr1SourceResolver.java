@@ -22,7 +22,10 @@ public final class RecoveryFdr1SourceResolver {
     CANDIDATE_LIMIT_EXCEEDED
   }
 
-  public sealed interface Resolution permits Resolved, Unresolved {
+  public sealed interface Resolution permits Resolved, Unresolved, NotRequired {
+  }
+
+  public record NotRequired() implements Resolution {
   }
 
   public record Resolved(

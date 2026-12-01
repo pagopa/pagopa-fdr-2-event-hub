@@ -64,6 +64,34 @@ public final class RecoveryFlowRepository {
           ORDER BY f.id, f.flow_date
           """;
 
+  private static final String COUNT_CANDIDATES_SQL = """
+      SELECT COUNT(*)
+      FROM (
+          SELECT DISTINCT p.flow_id, p.flow_date
+          FROM fdr3.payment p
+          WHERE p.pay_date >= ? AND p.pay_date < ? AND p.flow_id > 0
+      ) k
+      WHERE EXISTS (
+          SELECT 1 FROM fdr3.flow f
+          WHERE f.id = k.flow_id AND f.date = k.flow_date
+          OFFSET 0
+      )
+      """;
+
+  public long countCandidates(LocalDate paymentDay) throws SQLException {
+    Objects.requireNonNull(paymentDay, "paymentDay is required");
+    try (Connection connection = dataSource.getConnection();
+        PreparedStatement statement = connection.prepareStatement(COUNT_CANDIDATES_SQL)) {
+      statement.setQueryTimeout(queryTimeoutSeconds);
+      statement.setObject(1, paymentDay.atStartOfDay());
+      statement.setObject(2, paymentDay.plusDays(1).atStartOfDay());
+      try (ResultSet rows = statement.executeQuery()) {
+        if (!rows.next()) throw new SQLException("Candidate count was not returned");
+        return rows.getLong(1);
+      }
+    }
+  }
+
   private final DataSource dataSource;
   private final int queryTimeoutSeconds;
 

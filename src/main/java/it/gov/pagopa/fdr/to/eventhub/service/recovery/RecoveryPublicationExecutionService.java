@@ -200,10 +200,7 @@ public final class RecoveryPublicationExecutionService {
       requireOwnership.run();
 
       var stored =
-          repository.find(
-                  sending.jobId(),
-                  sending.day(),
-                  sending.source().candidate().flowId())
+          findExecution(sending)
               .orElseThrow(
                   () -> new IOException(
                       "Persisted sending attempt was not returned"));
@@ -252,6 +249,13 @@ public final class RecoveryPublicationExecutionService {
     }
   }
 
+  private java.util.Optional<StoredRecoveryPublicationExecution> findExecution(
+      RecoveryPublicationExecution execution) {
+    return execution.source().sessionScoped()
+        ? repository.find(execution.jobId(), execution.day(), execution.source())
+        : repository.find(execution.jobId(), execution.day(), execution.source().candidate().flowId());
+  }
+
   private RecoveryPublicationExecution recoverInterruptedAttempt(
       StoredRecoveryPublicationExecution stored,
       Runnable requireOwnership) {
@@ -275,10 +279,7 @@ public final class RecoveryPublicationExecutionService {
       requireOwnership.run();
 
       var found =
-          repository.find(
-              sending.jobId(),
-              sending.day(),
-              sending.source().candidate().flowId());
+          findExecution(sending);
 
       requireOwnership.run();
 

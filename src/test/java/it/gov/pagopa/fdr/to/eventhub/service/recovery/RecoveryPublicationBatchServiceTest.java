@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -46,6 +48,49 @@ class RecoveryPublicationBatchServiceTest {
   private final RecoveryFlowCandidate first = candidate(1L);
   private final RecoveryFlowCandidate second = candidate(2L);
   private final RecoveryFlowCandidate third = candidate(3L);
+
+  @Test
+  void shouldExcludeXmlPublicationsWithoutPaymentsForTheRequestedDay() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var xml = new RecoveryPublicationSource(first,
+        new RecoveryBlobSnapshot("fdr1-flows", "session.xml.zip", "etag", 100, Map.of()),
+        RecoveryPublicationSource.SourceType.FDR1_XML, template.sessionId(), template.eventFlowDate(), true);
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(List.of(xml), evidence));
+    var xmlReader = mock(RecoveryFdr1PaymentEventReader.class);
+    when(xmlReader.read(DAY, xml)).thenReturn(java.util.stream.Stream.empty());
+    var dailyService = new RecoveryPublicationBatchService(sourceInspector, sourceSelector,
+        presenceService, xmlReader);
+    var result = dailyService.compare(DAY, List.of(first));
+    var unresolved = assertInstanceOf(RecoveryPublicationBatchService.Unresolved.class, result.get(0));
+    assertEquals(RecoveryPublicationSourceSelector.UnresolvedReason.XML_NO_PAYMENTS_FOR_DAY,
+        unresolved.issue().reason());
+    verifyNoInteractions(presenceService);
+  }
+
+  @Test
+  void shouldSplitExpandedXmlPublicationsIntoAdxBatchesOfAtMost100() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var sources = java.util.stream.IntStream.range(1, 202)
+        .mapToObj(i -> new RecoveryPublicationSource(first,
+            new RecoveryBlobSnapshot("fdr1-flows", "session-" + i, "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR1_XML, new UUID(0, i).toString(),
+            template.eventFlowDate(), true)).toList();
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(sources, evidence));
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> batch = invocation.getArgument(1);
+      org.junit.jupiter.api.Assertions.assertTrue(batch.size() <= 100);
+      return batch.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var result = service.compare(DAY, List.of(first));
+    var group = assertInstanceOf(RecoveryPublicationBatchService.ComparedPublications.class, result.get(0));
+    assertEquals(201, group.comparisons().size());
+    verify(presenceService, org.mockito.Mockito.times(3)).compare(eq(DAY), any());
+  }
 
   @Test
   void shouldPreserveOrderAndCompareOnlySelectedSources()

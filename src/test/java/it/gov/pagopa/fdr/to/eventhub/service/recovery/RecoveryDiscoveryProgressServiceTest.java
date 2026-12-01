@@ -37,6 +37,26 @@ class RecoveryDiscoveryProgressServiceTest {
       new RecoveryDiscoveryProgressService(jobs, checkpoints);
 
   @Test
+  void shouldExposeStoredTotalWithoutRecountingPostgres() {
+    givenJob();
+    var publicationCheckpoints = mock(
+        it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryPublicationDiscoveryCheckpointRepository.class);
+    var checkpoint = new it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryCheckpoint(
+        JOB_ID, DAY, 100, 100, 20, 80, 0, 1,
+        it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERING,
+        188L);
+    var stored = new it.gov.pagopa.fdr.to.eventhub.repository.recovery.StoredRecoveryPublicationDiscoveryCheckpoint(
+        checkpoint, "etag");
+    when(publicationCheckpoints.find(JOB_ID, DAY)).thenReturn(Optional.of(stored));
+    var progressService = new RecoveryDiscoveryProgressService(jobs, publicationCheckpoints);
+    var result = progressService.find(JOB_ID, DAY).orElseThrow();
+    assertEquals(188L, result.totalCandidateCount());
+    assertEquals(88L, result.remainingCandidateCount());
+    verify(publicationCheckpoints).find(JOB_ID, DAY);
+    verifyNoMoreInteractions(publicationCheckpoints);
+  }
+
+  @Test
   void shouldReturnEmptyForUnknownJob() {
     when(jobs.find(JOB_ID)).thenReturn(Optional.empty());
 

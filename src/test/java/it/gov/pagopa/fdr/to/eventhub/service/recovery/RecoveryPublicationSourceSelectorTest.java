@@ -39,10 +39,36 @@ class RecoveryPublicationSourceSelectorTest {
           "org-1",
           LocalDateTime.parse("2026-10-29T16:39:37"));
 
+  @Test
+  void shouldSelectEveryCompatibleXmlSessionWhenJsonIsMissing() {
+    var first = xml(true).source();
+    var second = new RecoveryFdr1SourceVerifier.Inspected(first.source(),
+        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, false));
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, second));
+    var evidence = evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml);
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selector.select(evidence));
+    assertEquals(2, selected.sources().size());
+    assertEquals(Set.of(JSON_SESSION, XML_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+    org.junit.jupiter.api.Assertions.assertTrue(selected.sources().stream()
+        .allMatch(RecoveryPublicationSource::sessionScoped));
+  }
+
+  @Test
+  void shouldRejectMultipleXmlBlobsWithTheSameSession() {
+    var first = xml(true).source();
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, first));
+    assertUnresolved(selector.select(evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml)),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
   @ParameterizedTest
   @CsvSource({
       "true,false,FDR3_JSON",
-      "false,true,FDR1_XML"
+      "false,true,FDR3_JSON"
   })
   void shouldSelectAccordingToVerifiedOriginEvidence(
       boolean jsonElaborate,
@@ -70,23 +96,17 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldRejectConflictingOrigins() {
+  void shouldPreferJsonWhenBothSourcesAreOriginal() {
     var evidence = evidence(json(true), xml(true));
 
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .CONFLICTING_ORIGINS);
+    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
   }
 
   @Test
-  void shouldKeepBothFalseUnresolved() {
+  void shouldPreferJsonWhenBothSourcesAreConverted() {
     var evidence = evidence(json(false), xml(false));
 
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .ORIGIN_UNDETERMINED);
+    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
   }
 
   @Test
@@ -98,14 +118,12 @@ class RecoveryPublicationSourceSelectorTest {
 
     var selected =
         assertInstanceOf(
-            RecoveryPublicationSourceSelector.Selected.class,
+            RecoveryPublicationSourceSelector.SelectedPublications.class,
             selector.select(evidence));
 
-    assertEquals(
-        RecoveryPublicationSource.SourceType.FDR1_XML,
-        selected.source().sourceType());
-
-    assertEquals(XML_SESSION, selected.source().sessionId());
+    assertEquals(1, selected.sources().size());
+    assertEquals(RecoveryPublicationSource.SourceType.FDR1_XML, selected.sources().get(0).sourceType());
+    assertEquals(XML_SESSION, selected.sources().get(0).sessionId());
   }
 
   @Test
@@ -128,7 +146,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldBlockAmbiguousXmlEvenWhenJsonIsEligible() {
+  void shouldPreferJsonOverAmbiguousXml() {
     var evidence =
         evidence(
             json(true),
@@ -136,10 +154,7 @@ class RecoveryPublicationSourceSelectorTest {
                 RecoveryFdr1SourceResolver.UnresolvedReason
                     .AMBIGUOUS_MATCH));
 
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .XML_UNRESOLVED);
+    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
   }
 
   @Test
@@ -154,7 +169,7 @@ class RecoveryPublicationSourceSelectorTest {
     assertUnresolved(
         selector.select(evidence),
         RecoveryPublicationSourceSelector.UnresolvedReason
-            .ORIGIN_UNDETERMINED);
+            .XML_UNRESOLVED);
   }
 
   @Test
@@ -183,7 +198,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldBlockCandidateLimitExceededEvenWhenJsonIsEligible() {
+  void shouldPreferJsonOverXmlCandidateLimit() {
     var xml =
         new RecoveryFdr1SourceResolver.Unresolved(
             RecoveryFdr1SourceResolver.UnresolvedReason
@@ -195,18 +210,9 @@ class RecoveryPublicationSourceSelectorTest {
 
     var inspection = evidence(json(true), xml);
 
-    var unresolved =
-        assertInstanceOf(
-            RecoveryPublicationSourceSelector.Unresolved.class,
-            selector.select(inspection));
-
-    assertEquals(
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .XML_UNRESOLVED,
-        unresolved.reason());
-
-    assertSame(inspection, unresolved.evidence());
-    assertSame(xml, unresolved.evidence().fdr1());
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class,
+        selector.select(inspection));
+    assertSame(inspection, selected.evidence());
   }
 
   private RecoveryPublicationSourceInspector.Inspection evidence(

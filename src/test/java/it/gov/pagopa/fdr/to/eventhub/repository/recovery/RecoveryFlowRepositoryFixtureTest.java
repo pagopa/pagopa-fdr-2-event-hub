@@ -108,6 +108,14 @@ class RecoveryFlowRepositoryFixtureTest {
   }
 
   @Test
+  void shouldCountTheSameCandidatesAsPagingWithoutCountingDuplicatesOrOrphans() throws Exception {
+    assertEquals(3L, repository.countCandidates(DAY));
+    assertEquals(repository.findPage(DAY, 0, 100).size(), repository.countCandidates(DAY));
+    assertEquals(1L, repository.countCandidates(DAY.plusDays(1)));
+    assertEquals(0L, repository.countCandidates(DAY.plusDays(5)));
+  }
+
+  @Test
   void shouldPageDistinctRevisionsAcrossPartitionsAndReachEnd() throws Exception {
     List<RecoveryFlowCandidate> first = repository.findPage(DAY, 0, 2);
     assertEquals(List.of(10L, 20L), ids(first));

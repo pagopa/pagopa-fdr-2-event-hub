@@ -18,7 +18,7 @@ public record RecoveryPublicationDiscoveryItem(
     UNRESOLVED
   }
 
-  public sealed interface Outcome permits Compared, Unresolved {
+  public sealed interface Outcome permits Compared, Unresolved, Publications {
     Status status();
   }
 
@@ -53,6 +53,26 @@ public record RecoveryPublicationDiscoveryItem(
     }
   }
 
+  public record Publications(java.util.List<Compared> publications) implements Outcome {
+    public Publications {
+      publications = java.util.List.copyOf(publications);
+      if (publications.isEmpty()) throw new IllegalArgumentException("Publications are required");
+      var sessions = new java.util.HashSet<UUID>();
+      for (var publication : publications) {
+        if (!publication.source().sessionScoped()
+            || !sessions.add(UUID.fromString(publication.source().sessionId()))) {
+          throw new IllegalArgumentException("XML fallback publications require distinct sessions");
+        }
+      }
+    }
+
+    @Override
+    public Status status() {
+      return publications.stream().anyMatch(p -> p.status() == Status.ABSENT)
+          ? Status.ABSENT : Status.PRESENT_UNVERIFIED;
+    }
+  }
+
   public record Unresolved(
       String reason,
       Map<String, String> details) implements Outcome {
@@ -82,12 +102,23 @@ public record RecoveryPublicationDiscoveryItem(
       throw new IllegalArgumentException("flowId must be positive");
     }
 
+    if (outcome instanceof Publications group
+        && group.publications().stream().anyMatch(p -> !candidate.equals(p.source().candidate()))) {
+      throw new IllegalArgumentException("Publication group belongs to another candidate");
+    }
+
     if (outcome instanceof Compared compared
         && !candidate.equals(compared.source().candidate())) {
 
       throw new IllegalArgumentException(
           "Selected source belongs to a different candidate");
     }
+  }
+
+  public java.util.List<RecoveryPublicationDiscoveryItem> publicationItems() {
+    if (!(outcome instanceof Publications group)) return java.util.List.of(this);
+    return group.publications().stream()
+        .map(p -> new RecoveryPublicationDiscoveryItem(jobId, day, candidate, p)).toList();
   }
 
   public String partitionKey() {

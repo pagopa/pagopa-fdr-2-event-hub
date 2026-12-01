@@ -29,7 +29,7 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
 
     Objects.requireNonNull(checkpoint, "checkpoint is required");
 
-    return new TableEntity(
+    var entity = new TableEntity(
             checkpoint.partitionKey(),
             RecoveryPublicationDiscoveryCheckpoint.ROW_KEY)
         .addProperty(SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
@@ -43,6 +43,10 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
         .addProperty(UNRESOLVED_COUNT, checkpoint.unresolvedCandidateCount())
         .addProperty(PAGE_COUNT, checkpoint.pageCount())
         .addProperty(STATUS, checkpoint.status().name());
+    if (checkpoint.totalCandidateCount() != null) {
+      entity.addProperty("TotalCandidateCount", checkpoint.totalCandidateCount());
+    }
+    return entity;
   }
 
   public RecoveryPublicationDiscoveryCheckpoint toCheckpoint(
@@ -73,7 +77,9 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
             requiredLong(entity, UNRESOLVED_COUNT),
             requiredLong(entity, PAGE_COUNT),
             RecoveryPublicationDiscoveryCheckpoint.Status.valueOf(
-                requiredString(entity, STATUS)));
+                requiredString(entity, STATUS)),
+            entity.getProperties().containsKey("TotalCandidateCount")
+                ? requiredLong(entity, "TotalCandidateCount") : null);
 
     if (!checkpoint.partitionKey().equals(entity.getPartitionKey())
         || !RecoveryPublicationDiscoveryCheckpoint.ROW_KEY.equals(entity.getRowKey())) {

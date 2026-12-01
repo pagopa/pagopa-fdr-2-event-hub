@@ -62,12 +62,12 @@ public final class RecoveryPublicationExecutionRepository {
         find(
             requested.jobId(),
             requested.day(),
-            requested.source().candidate().flowId())
+            requested.source())
             .orElseThrow(
                 () -> new IllegalStateException(
                     "Created or existing execution was not returned"));
 
-    if (!requested.source().equals(stored.execution().source())) {
+    if (!requested.source().samePublicationAs(stored.execution().source())) {
       throw new IllegalStateException(
           "Existing execution refers to a different source snapshot");
     }
@@ -87,12 +87,23 @@ public final class RecoveryPublicationExecutionRepository {
       throw new IllegalArgumentException("flowId must be positive");
     }
 
+    return findByRowKey(jobId, day,
+        String.format(Locale.ROOT, "EXECUTION_FLOW_%020d", flowId));
+  }
+
+  public Optional<StoredRecoveryPublicationExecution> find(UUID jobId, LocalDate day,
+      it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationSource source) {
+    Objects.requireNonNull(source, "source is required");
+    // Preserve the old lookup path for pre-existing jobs and JSON publications.
+    if (!source.sessionScoped()) return find(jobId, day, source.candidate().flowId());
+    return findByRowKey(jobId, day, source.executionRowKey());
+  }
+
+  private Optional<StoredRecoveryPublicationExecution> findByRowKey(UUID jobId, LocalDate day,
+      String rowKey) {
+    Objects.requireNonNull(jobId, "jobId is required");
+    Objects.requireNonNull(day, "day is required");
     String partitionKey = jobId + "_" + day;
-
-    String rowKey =
-        String.format(
-            Locale.ROOT, "EXECUTION_FLOW_%020d", flowId);
-
     final TableEntity entity;
 
     try {

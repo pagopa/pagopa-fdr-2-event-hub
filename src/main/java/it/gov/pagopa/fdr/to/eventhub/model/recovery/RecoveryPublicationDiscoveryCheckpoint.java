@@ -14,7 +14,20 @@ public record RecoveryPublicationDiscoveryCheckpoint(
     long presentCandidateCount,
     long unresolvedCandidateCount,
     long pageCount,
-    Status status) {
+    Status status,
+    Long totalCandidateCount) {
+
+  public RecoveryPublicationDiscoveryCheckpoint(UUID jobId, LocalDate day, long lastFlowId,
+      long candidateCount, long absentCandidateCount, long presentCandidateCount,
+      long unresolvedCandidateCount, long pageCount, Status status) {
+    this(jobId, day, lastFlowId, candidateCount, absentCandidateCount, presentCandidateCount,
+        unresolvedCandidateCount, pageCount, status, null);
+  }
+
+  public RecoveryPublicationDiscoveryCheckpoint withTotalCandidateCount(Long total) {
+    return new RecoveryPublicationDiscoveryCheckpoint(jobId, day, lastFlowId, candidateCount,
+        absentCandidateCount, presentCandidateCount, unresolvedCandidateCount, pageCount, status, total);
+  }
 
   public static final String ROW_KEY = "DISCOVERY";
 
@@ -27,6 +40,10 @@ public record RecoveryPublicationDiscoveryCheckpoint(
     Objects.requireNonNull(jobId, "jobId is required");
     Objects.requireNonNull(day, "day is required");
     Objects.requireNonNull(status, "status is required");
+
+    if (totalCandidateCount != null && totalCandidateCount < 0) {
+      throw new IllegalArgumentException("Total candidate count must not be negative");
+    }
 
     validateCounters(
         lastFlowId,
@@ -92,7 +109,8 @@ public record RecoveryPublicationDiscoveryCheckpoint(
         Math.addExact(presentCandidateCount, present),
         Math.addExact(unresolvedCandidateCount, unresolved),
         Math.addExact(pageCount, 1L),
-        Status.DISCOVERING);
+        Status.DISCOVERING,
+        totalCandidateCount);
   }
 
   /**
@@ -112,7 +130,8 @@ public record RecoveryPublicationDiscoveryCheckpoint(
         presentCandidateCount,
         unresolvedCandidateCount,
         pageCount,
-        Status.DISCOVERED);
+        Status.DISCOVERED,
+        candidateCount);
   }
 
   public String partitionKey() {
