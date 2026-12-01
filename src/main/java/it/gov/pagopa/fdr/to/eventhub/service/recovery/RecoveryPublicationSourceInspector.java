@@ -25,14 +25,6 @@ public final class RecoveryPublicationSourceInspector {
       RecoveryFdr3SourceVerifier fdr3Verifier,
       RecoveryFdr1SourceResolver fdr1Resolver) {
 
-    this(fdr3Verifier, fdr1Resolver, null);
-  }
-
-  public RecoveryPublicationSourceInspector(
-      RecoveryFdr3SourceVerifier fdr3Verifier,
-      RecoveryFdr1SourceResolver fdr1Resolver,
-      RecoveryFdr1ContentResolver contentResolver) {
-
     this.fdr3Verifier =
         Objects.requireNonNull(
             fdr3Verifier, "fdr3Verifier is required");
@@ -40,8 +32,6 @@ public final class RecoveryPublicationSourceInspector {
     this.fdr1Resolver =
         Objects.requireNonNull(
             fdr1Resolver, "fdr1Resolver is required");
-
-    // The third parameter is retained for source compatibility; JSON now takes precedence.
   }
 
   public Inspection inspect(RecoveryFlowCandidate candidate)

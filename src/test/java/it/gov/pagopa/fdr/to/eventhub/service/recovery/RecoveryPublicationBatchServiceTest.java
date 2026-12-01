@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -89,7 +90,7 @@ class RecoveryPublicationBatchServiceTest {
     var result = service.compare(DAY, List.of(first));
     var group = assertInstanceOf(RecoveryPublicationBatchService.ComparedPublications.class, result.get(0));
     assertEquals(201, group.comparisons().size());
-    verify(presenceService, org.mockito.Mockito.times(3)).compare(eq(DAY), any());
+    verify(presenceService, times(3)).compare(eq(DAY), any());
   }
 
   @Test

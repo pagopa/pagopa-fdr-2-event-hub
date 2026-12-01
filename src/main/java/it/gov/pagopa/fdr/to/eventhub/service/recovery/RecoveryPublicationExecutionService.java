@@ -251,7 +251,7 @@ public final class RecoveryPublicationExecutionService {
 
   private java.util.Optional<StoredRecoveryPublicationExecution> findExecution(
       RecoveryPublicationExecution execution) {
-    return execution.source().sessionScoped()
+    return execution.source().hasSessionScope()
         ? repository.find(execution.jobId(), execution.day(), execution.source())
         : repository.find(execution.jobId(), execution.day(), execution.source().candidate().flowId());
   }

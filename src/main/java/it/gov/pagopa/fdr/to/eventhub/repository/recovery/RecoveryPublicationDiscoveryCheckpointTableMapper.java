@@ -18,6 +18,7 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
   private static final String DAY = "Day";
   private static final String LAST_FLOW_ID = "LastFlowId";
   private static final String CANDIDATE_COUNT = "CandidateCount";
+  private static final String TOTAL_CANDIDATE_COUNT = "TotalCandidateCount";
   private static final String ABSENT_COUNT = "AbsentCandidateCount";
   private static final String PRESENT_COUNT = "PresentCandidateCount";
   private static final String UNRESOLVED_COUNT = "UnresolvedCandidateCount";
@@ -44,7 +45,7 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
         .addProperty(PAGE_COUNT, checkpoint.pageCount())
         .addProperty(STATUS, checkpoint.status().name());
     if (checkpoint.totalCandidateCount() != null) {
-      entity.addProperty("TotalCandidateCount", checkpoint.totalCandidateCount());
+      entity.addProperty(TOTAL_CANDIDATE_COUNT, checkpoint.totalCandidateCount());
     }
     return entity;
   }
@@ -78,8 +79,8 @@ public final class RecoveryPublicationDiscoveryCheckpointTableMapper {
             requiredLong(entity, PAGE_COUNT),
             RecoveryPublicationDiscoveryCheckpoint.Status.valueOf(
                 requiredString(entity, STATUS)),
-            entity.getProperties().containsKey("TotalCandidateCount")
-                ? requiredLong(entity, "TotalCandidateCount") : null);
+            entity.getProperties().containsKey(TOTAL_CANDIDATE_COUNT)
+                ? requiredLong(entity, TOTAL_CANDIDATE_COUNT) : null);
 
     if (!checkpoint.partitionKey().equals(entity.getPartitionKey())
         || !RecoveryPublicationDiscoveryCheckpoint.ROW_KEY.equals(entity.getRowKey())) {

@@ -197,14 +197,13 @@ public final class RecoveryPublicationExecutionDayService {
     }
 
     if (item.outcome() instanceof RecoveryPublicationDiscoveryItem.Compared compared
-        && compared.source().sessionScoped()) {
-      if (!progress.publicationSessions.add(compared.source().executionRowKey())) {
-        if (compared.status() == RecoveryPublicationDiscoveryItem.Status.ABSENT) progress.absentSeen++;
-        else progress.presentSeen++;
-        progress.examined++;
-        progress.lastFlowId = item.candidate().flowId();
-        return false;
-      }
+        && compared.source().hasSessionScope()
+        && !progress.publicationSessions.add(compared.source().executionRowKey())) {
+      if (compared.status() == RecoveryPublicationDiscoveryItem.Status.ABSENT) progress.absentSeen++;
+      else progress.presentSeen++;
+      progress.examined++;
+      progress.lastFlowId = item.candidate().flowId();
+      return false;
     }
     boolean uncertain = false;
 

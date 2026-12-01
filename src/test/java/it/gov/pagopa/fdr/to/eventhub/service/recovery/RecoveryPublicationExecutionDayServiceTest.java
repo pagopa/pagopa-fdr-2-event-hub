@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -85,7 +86,7 @@ class RecoveryPublicationExecutionDayServiceTest {
     assertEquals(1, result.sentPublications());
     assertEquals(1, result.examinedPublications());
     assertEquals(2, result.lastExaminedFlowId());
-    verify(executions, org.mockito.Mockito.times(1)).execute(any(), any());
+    verify(executions, times(1)).execute(any(), any());
   }
 
   @Test

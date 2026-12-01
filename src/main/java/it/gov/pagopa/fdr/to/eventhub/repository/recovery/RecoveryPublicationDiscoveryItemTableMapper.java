@@ -42,6 +42,8 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
   private static final String SOURCE_LENGTH = "SourceLength";
   private static final String SOURCE_METADATA = "SourceMetadata";
   private static final String SESSION_ID = "SessionId";
+  private static final String SESSION_SCOPED = "SessionScoped";
+  private static final String PUBLICATION_CHUNKS = "PublicationChunks";
   private static final String EVENT_FLOW_DATE = "EventFlowDate";
 
   private static final String UNRESOLVED_REASON = "UnresolvedReason";
@@ -80,14 +82,14 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
         instanceof RecoveryPublicationDiscoveryItem.Compared compared) {
 
       writeCompared(entity, compared);
-      if (compared.source().sessionScoped()) entity.addProperty(SCHEMA_VERSION, "4");
+      if (compared.source().hasSessionScope()) entity.addProperty(SCHEMA_VERSION, "4");
     } else if (item.outcome() instanceof RecoveryPublicationDiscoveryItem.Publications group) {
       entity.addProperty(SCHEMA_VERSION, "4");
       try {
         String text = JSON.writeValueAsString(group.publications());
         int count = (text.length() + 29999) / 30000;
         if (count > 16) throw new IllegalArgumentException("XML publication snapshots exceed storage capacity");
-        entity.addProperty("PublicationChunks", (long) count);
+        entity.addProperty(PUBLICATION_CHUNKS, (long) count);
         for (int i = 0; i < count; i++) {
           entity.addProperty("PublicationsJson" + i,
               text.substring(i * 30000, Math.min(text.length(), (i + 1) * 30000)));
@@ -137,52 +139,7 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
         RecoveryPublicationDiscoveryItem.Status.valueOf(
             requiredString(entity, STATUS));
 
-    RecoveryPublicationDiscoveryItem.Outcome outcome;
-
-    if ("4".equals(entity.getProperties().get(SCHEMA_VERSION))
-        && entity.getProperties().containsKey("PublicationChunks")) {
-      rejectProperties(entity, UNRESOLVED_REASON, DIAGNOSTIC_DETAILS, SOURCE_TYPE,
-          SOURCE_CONTAINER, SOURCE_BLOB, SOURCE_ETAG, SOURCE_LENGTH, SOURCE_METADATA,
-          SESSION_ID, EVENT_FLOW_DATE, PRESENT_ROWS);
-      try {
-        long chunks = requiredLong(entity, "PublicationChunks");
-        if (chunks < 1 || chunks > 16) throw new IllegalArgumentException("Invalid publication chunk count");
-        var text = new StringBuilder();
-        for (int i = 0; i < chunks; i++) text.append(requiredString(entity, "PublicationsJson" + i));
-        var publications = JSON.readValue(text.toString(),
-            new com.fasterxml.jackson.core.type.TypeReference<
-                java.util.List<RecoveryPublicationDiscoveryItem.Compared>>() {});
-        var group = new RecoveryPublicationDiscoveryItem.Publications(publications);
-        if (group.status() != status) throw new IllegalArgumentException("Invalid group status");
-        outcome = group;
-      } catch (JsonProcessingException e) {
-        throw new IllegalArgumentException("Invalid XML publications", e);
-      }
-    } else if (status == RecoveryPublicationDiscoveryItem.Status.UNRESOLVED) {
-      rejectProperties(
-          entity,
-          PRESENT_ROWS,
-          SOURCE_TYPE,
-          SOURCE_CONTAINER,
-          SOURCE_BLOB,
-          SOURCE_ETAG,
-          SOURCE_LENGTH,
-          SOURCE_METADATA,
-          SESSION_ID,
-          EVENT_FLOW_DATE);
-
-      outcome =
-          new RecoveryPublicationDiscoveryItem.Unresolved(
-              requiredString(entity, UNRESOLVED_REASON),
-              readMap(requiredString(entity, DIAGNOSTIC_DETAILS)));
-    } else {
-      rejectProperties(entity, UNRESOLVED_REASON, DIAGNOSTIC_DETAILS);
-      if ("4".equals(entity.getProperties().get(SCHEMA_VERSION))
-          && !Boolean.TRUE.equals(entity.getProperties().get("SessionScoped"))) {
-        throw new IllegalArgumentException("Session-scoped publication expected");
-      }
-      outcome = readCompared(entity, candidate, status);
-    }
+    var outcome = readOutcome(entity, candidate, status);
 
     var item =
         new RecoveryPublicationDiscoveryItem(
@@ -200,6 +157,52 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
     return item;
   }
 
+  private static RecoveryPublicationDiscoveryItem.Outcome readOutcome(TableEntity entity,
+      RecoveryFlowCandidate candidate, RecoveryPublicationDiscoveryItem.Status status) {
+    if ("4".equals(entity.getProperties().get(SCHEMA_VERSION))
+        && entity.getProperties().containsKey(PUBLICATION_CHUNKS)) {
+      return readPublicationGroup(entity, status);
+    }
+    if (status == RecoveryPublicationDiscoveryItem.Status.UNRESOLVED) {
+      rejectProperties(entity, PRESENT_ROWS, SOURCE_TYPE, SOURCE_CONTAINER, SOURCE_BLOB,
+          SOURCE_ETAG, SOURCE_LENGTH, SOURCE_METADATA, SESSION_ID, EVENT_FLOW_DATE);
+      return new RecoveryPublicationDiscoveryItem.Unresolved(
+          requiredString(entity, UNRESOLVED_REASON),
+          readMap(requiredString(entity, DIAGNOSTIC_DETAILS)));
+    }
+    rejectProperties(entity, UNRESOLVED_REASON, DIAGNOSTIC_DETAILS);
+    if ("4".equals(entity.getProperties().get(SCHEMA_VERSION))
+        && !Boolean.TRUE.equals(entity.getProperties().get(SESSION_SCOPED))) {
+      throw new IllegalArgumentException("Session-scoped publication expected");
+    }
+    return readCompared(entity, candidate, status);
+  }
+
+  private static RecoveryPublicationDiscoveryItem.Publications readPublicationGroup(TableEntity entity,
+      RecoveryPublicationDiscoveryItem.Status status) {
+    rejectProperties(entity, UNRESOLVED_REASON, DIAGNOSTIC_DETAILS, SOURCE_TYPE,
+        SOURCE_CONTAINER, SOURCE_BLOB, SOURCE_ETAG, SOURCE_LENGTH, SOURCE_METADATA,
+        SESSION_ID, EVENT_FLOW_DATE, PRESENT_ROWS);
+    try {
+      long chunks = requiredLong(entity, PUBLICATION_CHUNKS);
+      if (chunks < 1 || chunks > 16) {
+        throw new IllegalArgumentException("Invalid publication chunk count");
+      }
+      var text = new StringBuilder();
+      for (int i = 0; i < chunks; i++) {
+        text.append(requiredString(entity, "PublicationsJson" + i));
+      }
+      var publications = JSON.readValue(text.toString(),
+          new com.fasterxml.jackson.core.type.TypeReference<
+              java.util.List<RecoveryPublicationDiscoveryItem.Compared>>() {});
+      var group = new RecoveryPublicationDiscoveryItem.Publications(publications);
+      if (group.status() != status) throw new IllegalArgumentException("Invalid group status");
+      return group;
+    } catch (JsonProcessingException e) {
+      throw new IllegalArgumentException("Invalid XML publications", e);
+    }
+  }
+
   private static void writeCompared(
       TableEntity entity,
       RecoveryPublicationDiscoveryItem.Compared compared) {
@@ -215,7 +218,7 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
         .addProperty(SOURCE_ETAG, blob.etag())
         .addProperty(SOURCE_LENGTH, blob.contentLength())
         .addProperty(SOURCE_METADATA, writeMap(blob.metadata()))
-        .addProperty("SessionScoped", source.sessionScoped())
+        .addProperty(SESSION_SCOPED, source.sessionScoped())
         .addProperty(SESSION_ID, source.sessionId())
         .addProperty(EVENT_FLOW_DATE, source.eventFlowDate().toString());
   }
@@ -248,7 +251,7 @@ public final class RecoveryPublicationDiscoveryItemTableMapper {
   }
 
   private static boolean sessionScoped(TableEntity entity) {
-    Object value = entity.getProperties().get("SessionScoped");
+    Object value = entity.getProperties().get(SESSION_SCOPED);
     if (value == null) return false;
     if (!(value instanceof Boolean flag)) throw new IllegalArgumentException("SessionScoped must be a boolean");
     return flag;

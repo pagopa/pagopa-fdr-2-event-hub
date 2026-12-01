@@ -143,23 +143,11 @@ public final class RecoveryPublicationBatchService {
       if (selection
           instanceof RecoveryPublicationSourceSelector.Selected selected) {
 
-        var comparison = iterator.next();
-
-        if (!paymentDay.equals(comparison.paymentDay())
-            || !selected.source().equals(comparison.source())) {
-          throw new IllegalStateException(
-              "Presence comparison does not match the requested source");
-        }
-
-        results.add(new Compared(comparison));
+        results.add(new Compared(nextComparison(paymentDay, selected.source(), iterator)));
       } else if (selection instanceof RecoveryPublicationSourceSelector.SelectedPublications group) {
         var values = new ArrayList<RecoveryPublicationPresenceIndex.Comparison>();
         for (var source : group.sources()) {
-          var value = iterator.next();
-          if (!paymentDay.equals(value.paymentDay()) || !source.equals(value.source())) {
-            throw new IllegalStateException("Presence comparison differs from XML publication");
-          }
-          values.add(value);
+          values.add(nextComparison(paymentDay, source, iterator));
         }
         results.add(new ComparedPublications(group.evidence().candidate(), values));
       } else {
@@ -171,4 +159,15 @@ public final class RecoveryPublicationBatchService {
 
     return List.copyOf(results);
   }
+
+  private static RecoveryPublicationPresenceIndex.Comparison nextComparison(LocalDate day,
+      RecoveryPublicationSource source,
+      java.util.Iterator<RecoveryPublicationPresenceIndex.Comparison> iterator) {
+    var comparison = iterator.next();
+    if (!day.equals(comparison.paymentDay()) || !source.equals(comparison.source())) {
+      throw new IllegalStateException("Presence comparison does not match the requested source");
+    }
+    return comparison;
+  }
+
 }

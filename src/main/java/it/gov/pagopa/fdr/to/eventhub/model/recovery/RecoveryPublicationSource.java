@@ -17,12 +17,16 @@ public record RecoveryPublicationSource(
     this(candidate, blob, sourceType, sessionId, eventFlowDate, false);
   }
 
+  public boolean hasSessionScope() {
+    return Boolean.TRUE.equals(sessionScoped);
+  }
+
   public RecoveryPublicationSource scopedToSession() {
     return new RecoveryPublicationSource(candidate, blob, sourceType, sessionId, eventFlowDate, true);
   }
 
   public boolean samePublicationAs(RecoveryPublicationSource other) {
-    if (!sessionScoped || !other.sessionScoped) {
+    if (!hasSessionScope() || !other.hasSessionScope()) {
       return equals(other);
     }
     boolean sameIdentity = candidate.name().equals(other.candidate.name())
@@ -38,7 +42,7 @@ public record RecoveryPublicationSource(
   }
 
   public String executionRowKey() {
-    if (!sessionScoped) {
+    if (!hasSessionScope()) {
       return String.format(java.util.Locale.ROOT, "EXECUTION_FLOW_%020d", candidate.flowId());
     }
     String identity = candidate.name() + "\n" + candidate.pspDomainId() + "\n"

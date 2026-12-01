@@ -59,7 +59,7 @@ public record RecoveryPublicationDiscoveryItem(
       if (publications.isEmpty()) throw new IllegalArgumentException("Publications are required");
       var sessions = new java.util.HashSet<UUID>();
       for (var publication : publications) {
-        if (!publication.source().sessionScoped()
+        if (!publication.source().hasSessionScope()
             || !sessions.add(UUID.fromString(publication.source().sessionId()))) {
           throw new IllegalArgumentException("XML fallback publications require distinct sessions");
         }

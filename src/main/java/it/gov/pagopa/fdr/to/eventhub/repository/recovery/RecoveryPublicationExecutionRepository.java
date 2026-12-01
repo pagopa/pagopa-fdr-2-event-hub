@@ -95,7 +95,7 @@ public final class RecoveryPublicationExecutionRepository {
       it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationSource source) {
     Objects.requireNonNull(source, "source is required");
     // Preserve the old lookup path for pre-existing jobs and JSON publications.
-    if (!source.sessionScoped()) return find(jobId, day, source.candidate().flowId());
+    if (!source.hasSessionScope()) return find(jobId, day, source.candidate().flowId());
     return findByRowKey(jobId, day, source.executionRowKey());
   }
 
