@@ -43,7 +43,7 @@ class RecoveryPublicationSourceSelectorTest {
   void shouldSelectEveryCompatibleXmlSessionWhenJsonIsMissing() {
     var first = xml(true).source();
     var second = new RecoveryFdr1SourceVerifier.Inspected(first.source(),
-        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, false));
+        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, true));
     var xml = new RecoveryFdr1SourceResolver.Unresolved(
         RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, second));
     var evidence = evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml);
@@ -68,7 +68,7 @@ class RecoveryPublicationSourceSelectorTest {
   @ParameterizedTest
   @CsvSource({
       "true,false,FDR3_JSON",
-      "false,true,FDR3_JSON"
+      "false,true,FDR1_XML"
   })
   void shouldSelectAccordingToVerifiedOriginEvidence(
       boolean jsonElaborate,
@@ -80,33 +80,32 @@ class RecoveryPublicationSourceSelectorTest {
 
     var result = selector.select(evidence);
 
-    var selected =
-        assertInstanceOf(
-            RecoveryPublicationSourceSelector.Selected.class,
-            result);
+    var source = result instanceof RecoveryPublicationSourceSelector.Selected selected
+        ? selected.source()
+        : assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class, result)
+            .sources().get(0);
 
-    assertEquals(expectedType, selected.source().sourceType());
+    assertEquals(expectedType, source.sourceType());
 
     String expectedSession =
         expectedType == RecoveryPublicationSource.SourceType.FDR3_JSON
             ? JSON_SESSION : XML_SESSION;
 
-    assertEquals(expectedSession, selected.source().sessionId());
-    assertSame(evidence, selected.evidence());
+    assertEquals(expectedSession, source.sessionId());
   }
 
   @Test
-  void shouldPreferJsonWhenBothSourcesAreOriginal() {
+  void shouldRejectConflictingOrigins() {
     var evidence = evidence(json(true), xml(true));
-
-    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
+    assertUnresolved(selector.select(evidence),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_ORIGINS);
   }
 
   @Test
-  void shouldPreferJsonWhenBothSourcesAreConverted() {
+  void shouldRejectUndeterminedOrigin() {
     var evidence = evidence(json(false), xml(false));
-
-    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
+    assertUnresolved(selector.select(evidence),
+        RecoveryPublicationSourceSelector.UnresolvedReason.ORIGIN_UNDETERMINED);
   }
 
   @Test
@@ -169,7 +168,7 @@ class RecoveryPublicationSourceSelectorTest {
     assertUnresolved(
         selector.select(evidence),
         RecoveryPublicationSourceSelector.UnresolvedReason
-            .XML_UNRESOLVED);
+            .ORIGIN_UNDETERMINED);
   }
 
   @Test
@@ -198,7 +197,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldPreferJsonOverXmlCandidateLimit() {
+  void shouldBlockXmlCandidateLimit() {
     var xml =
         new RecoveryFdr1SourceResolver.Unresolved(
             RecoveryFdr1SourceResolver.UnresolvedReason
@@ -210,9 +209,32 @@ class RecoveryPublicationSourceSelectorTest {
 
     var inspection = evidence(json(true), xml);
 
-    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class,
-        selector.select(inspection));
-    assertSame(inspection, selected.evidence());
+    assertUnresolved(selector.select(inspection),
+        RecoveryPublicationSourceSelector.UnresolvedReason.XML_UNRESOLVED);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void shouldRejectConvertedOnlyXmlWhenJsonIsNotOriginal(boolean jsonMissing) {
+    var json = jsonMissing ? new RecoveryFdr3SourceVerifier.BlobMissing(candidate) : json(false);
+    assertUnresolved(selector.select(evidence(json, xml(false))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.ORIGIN_UNDETERMINED);
+  }
+
+  @Test
+  void shouldKeepAllOriginalXmlSessionsAndExcludeConvertedCopies() {
+    var first = xml(true).source();
+    var second = new RecoveryFdr1SourceVerifier.Inspected(first.source(),
+        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, true));
+    var converted = xml(false).source();
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH,
+        List.of(first, converted, second));
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selector.select(evidence(json(false), xml)));
+    assertEquals(Set.of(JSON_SESSION, XML_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+    assertEquals(2, selected.sources().size());
   }
 
   private RecoveryPublicationSourceInspector.Inspection evidence(

@@ -127,13 +127,14 @@ La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I
 
 ## Selezione delle sorgenti e pubblicazioni XML multiple
 
-Per ogni revisione letta da PostgreSQL, un JSON FDR3 verificato ha la precedenza,
-indipendentemente dal valore `elaborate=true/false`.
-Un JSON presente ma non valido rimane `JSON_UNRESOLVED`; il fallback XML viene
-eseguito quando il JSON della revisione è assente.
+Per ogni revisione, il recupero cerca di individuare la pubblicazione originale tramite il flag elaborate.
+- Se il JSON FDR3 è verificato e ha elaborate=true, viene utilizzato, purché non risultino anche XML originali compatibili.
+- Se il JSON è assente o ha elaborate=false, vengono utilizzati gli XML compatibili con elaborate=true. Se sono più di uno con sessioni distinte, vengono verificati separatamente su ADX.
+- Se non viene individuata alcuna pubblicazione originale, il candidato resta UNRESOLVED e non viene inviato.
+- Se entrambe le sorgenti risultano originali, oppure le verifiche sono incomplete o non valide, il candidato resta UNRESOLVED.
+Dopo la selezione della sorgente, il recupero verifica se la sua sessione è già presente in ADX e invia soltanto le pubblicazioni risultate assenti.
 
-Nel fallback vengono considerate tutte le pubblicazioni XML compatibili con sessioni
-distinte. Le pubblicazioni XML senza pagamenti della giornata richiesta vengono escluse;
+Le pubblicazioni XML senza pagamenti della giornata richiesta vengono escluse;
 se nessuna contiene pagamenti pertinenti, il candidato resta `XML_NO_PAYMENTS_FOR_DAY`.
 Due blob compatibili con la stessa sessione rimangono `CONFLICTING_SESSION`: non si
 sceglie arbitrariamente tra snapshot diversi della stessa pubblicazione.

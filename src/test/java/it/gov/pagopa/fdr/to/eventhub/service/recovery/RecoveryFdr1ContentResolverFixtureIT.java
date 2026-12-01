@@ -44,7 +44,7 @@ class RecoveryFdr1ContentResolverFixtureIT {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void shouldPreferVerifiedJsonRegardlessOfXmlListingOrder(
+  void shouldSelectOriginalXmlRegardlessOfListingOrder(
       boolean reverseOrder) throws IOException {
 
     var candidate = new RecoveryFlowCandidate(
@@ -143,8 +143,8 @@ class RecoveryFdr1ContentResolverFixtureIT {
             new RecoveryFdr1BlobMetadataInspector(),
             xmlInspector));
 
-    var jsonReader = new RecoveryFdr3PaymentEventReader(
-        content, decompressor, paymentSelector);
+    var xmlReader = new RecoveryFdr1PaymentEventReader(
+        content, decompressor, payloadDecoder, paymentSelector);
 
     var before = assertInstanceOf(
         RecoveryFdr1SourceResolver.Unresolved.class,
@@ -158,27 +158,28 @@ class RecoveryFdr1ContentResolverFixtureIT {
 
     var evidence = inspector.inspect(candidate);
 
-    assertInstanceOf(RecoveryFdr1SourceResolver.NotRequired.class, evidence.fdr1());
+    assertInstanceOf(RecoveryFdr1SourceResolver.Unresolved.class, evidence.fdr1());
 
     var selector = new RecoveryPublicationSourceSelector(sourceMapper);
 
     var selected = assertInstanceOf(
-        RecoveryPublicationSourceSelector.Selected.class,
+        RecoveryPublicationSourceSelector.SelectedPublications.class,
         selector.select(evidence));
 
-    var source = selected.source();
+    assertEquals(1, selected.sources().size());
+    var source = selected.sources().get(0);
 
     assertEquals(candidate, source.candidate());
     assertEquals(
-        RecoveryPublicationSource.SourceType.FDR3_JSON,
+        RecoveryPublicationSource.SourceType.FDR1_XML,
         source.sourceType());
-    assertEquals(JSON_SESSION, source.sessionId());
-    assertEquals(jsonBlob, source.blob());
+    assertEquals(ORIGINAL_SESSION, source.sessionId());
+    assertEquals(originalBlob, source.blob());
     assertEquals(
         Instant.parse("2026-10-15T12:00:37Z"),
         source.eventFlowDate());
 
-    try (var events = jsonReader.readAll(source)) {
+    try (var events = xmlReader.readAll(source)) {
       var payments = events.toList();
 
       assertEquals(1, payments.size());
@@ -192,7 +193,7 @@ class RecoveryFdr1ContentResolverFixtureIT {
       assertEquals(
           0,
           new BigDecimal("230.73").compareTo(payment.getAmount()));
-      assertEquals(JSON_SESSION, payment.getUniqueId());
+      assertEquals(ORIGINAL_SESSION, payment.getUniqueId());
     }
 
     System.out.printf(

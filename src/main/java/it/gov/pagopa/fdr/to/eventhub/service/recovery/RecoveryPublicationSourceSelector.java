@@ -48,25 +48,57 @@ public final class RecoveryPublicationSourceSelector {
 
     Objects.requireNonNull(inspection, "inspection is required");
 
-    if (inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.Verified json) {
-      return new Selected(mapper.map(json).scopedToSession(), inspection);
-    }
-    if (!(inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
+    var json = inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.Verified verified
+        ? verified : null;
+    if (json == null && !(inspection.fdr3() instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
       return new Unresolved(UnresolvedReason.JSON_UNRESOLVED, inspection);
     }
-
-    java.util.List<RecoveryFdr1SourceVerifier.Inspected> matches;
-    if (inspection.fdr1() instanceof RecoveryFdr1SourceResolver.Resolved xml) {
-      matches = java.util.List.of(xml.source());
-    } else if (inspection.fdr1() instanceof RecoveryFdr1SourceResolver.Unresolved xml
-        && xml.reason() == RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH) {
-      matches = xml.inspections().stream()
-          .filter(RecoveryFdr1SourceVerifier.Inspected.class::isInstance)
-          .map(RecoveryFdr1SourceVerifier.Inspected.class::cast)
-          .filter(x -> x.source().comparison().matches()).toList();
-    } else {
+    if (hasBlockingXmlEvidence(inspection.fdr1())) {
       return new Unresolved(UnresolvedReason.XML_UNRESOLVED, inspection);
     }
+
+    var originals = xmlMatches(inspection.fdr1()).stream()
+        .filter(match -> match.metadata().elaborate()).toList();
+    boolean jsonOriginal = json != null && json.metadata().elaborate();
+    if (jsonOriginal && !originals.isEmpty()) {
+      return new Unresolved(UnresolvedReason.CONFLICTING_ORIGINS, inspection);
+    }
+    if (jsonOriginal) {
+      return new Selected(mapper.map(json).scopedToSession(), inspection);
+    }
+    if (originals.isEmpty()) {
+      return new Unresolved(UnresolvedReason.ORIGIN_UNDETERMINED, inspection);
+    }
+    return selectXmlPublications(originals, inspection);
+  }
+
+  private static boolean hasBlockingXmlEvidence(RecoveryFdr1SourceResolver.Resolution resolution) {
+    if (resolution instanceof RecoveryFdr1SourceResolver.NotRequired) return true;
+    if (!(resolution instanceof RecoveryFdr1SourceResolver.Unresolved unresolved)) return false;
+    return switch (unresolved.reason()) {
+      case NO_CANDIDATES, NO_MATCH, AMBIGUOUS_MATCH -> false;
+      default -> true;
+    };
+  }
+
+  private static java.util.List<RecoveryFdr1SourceVerifier.Inspected> xmlMatches(
+      RecoveryFdr1SourceResolver.Resolution resolution) {
+    if (resolution instanceof RecoveryFdr1SourceResolver.Resolved xml) {
+      return java.util.List.of(xml.source());
+    }
+    if (resolution instanceof RecoveryFdr1SourceResolver.Unresolved xml
+        && xml.reason() == RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH) {
+      return xml.inspections().stream()
+          .filter(RecoveryFdr1SourceVerifier.Inspected.class::isInstance)
+          .map(RecoveryFdr1SourceVerifier.Inspected.class::cast)
+          .filter(match -> match.source().comparison().matches()).toList();
+    }
+    return java.util.List.of();
+  }
+
+  private Selection selectXmlPublications(
+      java.util.List<RecoveryFdr1SourceVerifier.Inspected> matches,
+      RecoveryPublicationSourceInspector.Inspection inspection) {
     var sessions = new java.util.HashSet<java.util.UUID>();
     var sources = new java.util.ArrayList<RecoveryPublicationSource>();
     for (var match : matches) {
@@ -76,7 +108,6 @@ public final class RecoveryPublicationSourceSelector {
       }
       sources.add(source);
     }
-    if (sources.isEmpty()) return new Unresolved(UnresolvedReason.XML_UNRESOLVED, inspection);
     sources.sort(java.util.Comparator.comparing(RecoveryPublicationSource::sessionId));
     return new SelectedPublications(sources, inspection);
   }

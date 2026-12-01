@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -703,7 +702,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     order.verify(checkpoints).update(completed, "etag-2");
 
     verify(xmlBlobs, times(1)).listCandidates(first);
-    verify(xmlBlobs, never()).listCandidates(second);
+    verify(xmlBlobs, times(1)).listCandidates(second);
 
     verify(presence, times(1))
         .compare(DAY, List.of(secondSource));

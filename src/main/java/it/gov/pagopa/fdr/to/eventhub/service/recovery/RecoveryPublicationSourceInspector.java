@@ -40,9 +40,10 @@ public final class RecoveryPublicationSourceInspector {
     Objects.requireNonNull(candidate, "candidate is required");
 
     var fdr3 = fdr3Verifier.verify(candidate);
-    // A verified revision-specific JSON is authoritative, regardless of elaborate.
-    // Do not list/download XML blobs or let their errors block this candidate.
-    if (!(fdr3 instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
+    // Inspect both origins when the JSON is verified or missing.
+    // Invalid JSON evidence remains blocking and cannot authorize XML fallback.
+    if (!(fdr3 instanceof RecoveryFdr3SourceVerifier.Verified)
+        && !(fdr3 instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
       return new Inspection(candidate, fdr3, new RecoveryFdr1SourceResolver.NotRequired());
     }
     var fdr1 = fdr1Resolver.resolve(candidate);
