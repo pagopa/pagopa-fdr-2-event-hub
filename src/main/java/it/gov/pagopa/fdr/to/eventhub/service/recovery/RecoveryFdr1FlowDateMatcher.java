@@ -9,6 +9,7 @@ public final class RecoveryFdr1FlowDateMatcher {
   public enum Match {
     EXACT,
     MILLISECOND_PROJECTION,
+    SECOND_PROJECTION,
     DIFFERENT
   }
 
@@ -18,6 +19,12 @@ public final class RecoveryFdr1FlowDateMatcher {
 
     if (postgresDate.equals(outerXmlDate)) {
       return Match.EXACT;
+    }
+
+    // A whole-second XML timestamp cannot identify PostgreSQL fractional seconds.
+    if (outerXmlDate.getNano() == 0
+        && postgresDate.truncatedTo(ChronoUnit.SECONDS).equals(outerXmlDate)) {
+      return Match.SECOND_PROJECTION;
     }
 
     boolean postgresHasMillisecondPrecision =
