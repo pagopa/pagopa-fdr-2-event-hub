@@ -1228,8 +1228,7 @@ class BlobProcessingFunctionTest {
   }
 
   @Test
-  void testRemoveBlobProcessingTagsWhenNoTagsExist()
-      throws Exception {
+  void testRemoveBlobProcessingTagsWhenNoTagsExist() {
 
     BlobClient blobClient = mock(BlobClient.class);
 
@@ -1255,8 +1254,7 @@ class BlobProcessingFunctionTest {
   }
 
   @Test
-  void testRemoveBlobProcessingTagsFailureShouldSendAlert()
-      throws Exception {
+  void testRemoveBlobProcessingTagsFailureShouldSendAlert() {
 
     BlobClient blobClient = mock(BlobClient.class);
 
@@ -1288,8 +1286,7 @@ class BlobProcessingFunctionTest {
   }
 
   @Test
-  void testSendTaggingAlertFailureShouldNotInterruptProcessing()
-      throws Exception {
+  void testSendTaggingAlertFailureShouldNotInterruptProcessing() {
 
     BlobClient blobClient = mock(BlobClient.class);
 
