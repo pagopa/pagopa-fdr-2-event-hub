@@ -136,8 +136,14 @@ Dopo la selezione della sorgente, il recupero verifica se la sua sessione è gi�
 
 Le pubblicazioni XML senza pagamenti della giornata richiesta vengono escluse;
 se nessuna contiene pagamenti pertinenti, il candidato resta `XML_NO_PAYMENTS_FOR_DAY`.
-Due blob compatibili con la stessa sessione rimangono `CONFLICTING_SESSION`: non si
-sceglie arbitrariamente tra snapshot diversi della stessa pubblicazione.
+
+Per XML originali compatibili con la stessa sessione, la discovery confronta
+l'impronta SHA-256 dei byte XML esterni decompressi (l'intero envelope SOAP).
+Contenuti identici vengono trattati come copie della stessa pubblicazione: viene
+scelto un solo blob. Impronte differenti generano un `CONFLICTING_SESSION`. 
+Le sessioni differenti restano pubblicazioni distinte anche quando il contenuto è identico.
+L'impronta viene calcolata sui byte già letti durante l'ispezione, senza ulteriori
+download.
 
 Per i nuovi item, la chiave di esecuzione `EXECUTION_PUBLICATION_<hash>` identifica
 nome flusso, PSP, dominio e UUID della sessione, all'interno del job e della giornata.
