@@ -1,8 +1,8 @@
 apiVersion: v2
 name: pagopa-fdr-to-event-hub
 description: Microservice fdr to event hub
-version: 0.150.0
-appVersion: 1.1.4-5-PIDM-2657-recovery-publication-sessions
+version: 0.151.0
+appVersion: 1.1.4-6-PIDM-2657-recovery-publication-sessions
 dependencies:
   - name: microservice-chart
     version: 8.0.2
