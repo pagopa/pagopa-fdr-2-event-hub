@@ -27,6 +27,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class RecoveryPublicationBatchServiceTest {
@@ -49,6 +51,33 @@ class RecoveryPublicationBatchServiceTest {
   private final RecoveryFlowCandidate first = candidate(1L);
   private final RecoveryFlowCandidate second = candidate(2L);
   private final RecoveryFlowCandidate third = candidate(3L);
+
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldCompareAllCandidatesInOneConfiguredLargeAdxBatch(int size) throws Exception {
+    var candidates = java.util.stream.LongStream.rangeClosed(1, size).mapToObj(
+        RecoveryPublicationBatchServiceTest::candidate).toList();
+    when(sourceInspector.inspect(any())).thenAnswer(invocation -> evidence(invocation.getArgument(0)));
+    when(sourceSelector.select(any())).thenAnswer(invocation -> {
+      RecoveryPublicationSourceInspector.Inspection inspection = invocation.getArgument(0);
+      var candidate = inspection.candidate();
+      var source = new RecoveryPublicationSource(candidate,
+          new RecoveryBlobSnapshot("fdr3-flows", candidate.blobName(), "etag", 100, Map.of()),
+          RecoveryPublicationSource.SourceType.FDR3_JSON, new UUID(0, candidate.flowId()).toString(),
+          Instant.parse("2026-10-05T10:31:35Z"));
+      return new RecoveryPublicationSourceSelector.Selected(source, inspection);
+    });
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> sources = invocation.getArgument(1);
+      assertEquals(size, sources.size());
+      return sources.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var configured = new RecoveryPublicationBatchService(sourceInspector, sourceSelector, presenceService, null, size);
+    var result = configured.compare(DAY, candidates);
+    assertEquals(candidates, result.stream().map(RecoveryPublicationBatchService.Result::candidate).toList());
+    verify(presenceService).compare(eq(DAY), any());
+  }
 
   @Test
   void shouldSplitExpandedXmlPublicationsAtConfigured250() throws Exception {

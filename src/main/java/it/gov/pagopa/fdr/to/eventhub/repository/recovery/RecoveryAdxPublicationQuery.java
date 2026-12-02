@@ -11,7 +11,7 @@ public final class RecoveryAdxPublicationQuery {
 
   // Legacy default also used by the independent execution page limit.
   public static final int MAX_PUBLICATIONS = 100;
-  public static final int MAX_BATCH_SIZE = 500;
+  public static final int MAX_BATCH_SIZE = 10_000;
 
   public static int validateBatchSize(int size) {
     if (size < 1 || size > MAX_BATCH_SIZE) {

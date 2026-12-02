@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.LongStream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class RecoveryAdxPublicationQueryTest {
@@ -21,6 +23,26 @@ class RecoveryAdxPublicationQueryTest {
 
   private static final UUID SECOND =
       UUID.fromString("24fea4e9-c5d3-4d21-b74b-d51be0774d11");
+
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldBindEveryPublicationInLargeBatch(int size) throws Exception {
+    var publications = ids(size);
+    var query = new RecoveryAdxPublicationQuery(DAY, publications, size);
+    var values = new com.fasterxml.jackson.databind.ObjectMapper()
+        .readTree(query.parameters().get("recoveryPublicationIds"));
+    assertEquals(size, values.size());
+    assertEquals(publications.get(0).toString(), values.get(0).asText());
+    assertEquals(publications.get(size - 1).toString(), values.get(size - 1).asText());
+    assertTrue(query.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldRejectBatchConfigurationAbove10000() {
+    var publications = List.of(FIRST);
+    assertThrows(IllegalArgumentException.class,
+        () -> new RecoveryAdxPublicationQuery(DAY, publications, 10001));
+  }
 
   @Test
   void shouldAcceptConfigured250SessionQueryAndKeepResultGuard() {

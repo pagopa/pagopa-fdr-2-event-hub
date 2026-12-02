@@ -344,9 +344,10 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     verifyNoMoreInteractions(checkpoints);
   }
 
-  @Test
-  void shouldCheckpointAll500CandidatesAsOneSqlPage() throws Exception {
-    var largePage = java.util.stream.IntStream.rangeClosed(1, 500)
+  @ParameterizedTest
+  @ValueSource(ints = {500, 5000, 10000})
+  void shouldCheckpointAllCandidatesAsOneSqlPage(int size) throws Exception {
+    var largePage = java.util.stream.IntStream.rangeClosed(1, size)
         .mapToObj(i -> candidate(i)).toList();
     var largeSaved = largePage.stream()
         .map(RecoveryPersistedPublicationDiscoveryServiceTest::item).toList();
@@ -356,18 +357,18 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
         .thenReturn(Optional.of(stored(initial, "etag-0")))
         .thenReturn(Optional.of(stored(next, "etag-1")))
         .thenReturn(Optional.of(stored(completed, "etag-2")));
-    when(flows.findPage(DAY, 0L, 500)).thenReturn(largePage);
-    when(flows.findPage(DAY, 500L, 500)).thenReturn(List.of());
+    when(flows.findPage(DAY, 0L, size)).thenReturn(largePage);
+    when(flows.findPage(DAY, (long) size, size)).thenReturn(List.of());
     when(pages.process(JOB_ID, DAY, largePage, ownership)).thenReturn(largeSaved);
     var largeService = new RecoveryPersistedPublicationDiscoveryService(
-        flows, pages, checkpoints, 500);
+        flows, pages, checkpoints, size);
     assertEquals(completed, largeService.discover(JOB_ID, DAY, () -> true, ownership));
     verify(checkpoints).update(next, "etag-0");
     verify(checkpoints).update(completed, "etag-1");
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 501})
+  @ValueSource(ints = {0, 10001})
   void shouldRejectInvalidPageSize(int pageSize) {
     assertThrows(
         IllegalArgumentException.class,

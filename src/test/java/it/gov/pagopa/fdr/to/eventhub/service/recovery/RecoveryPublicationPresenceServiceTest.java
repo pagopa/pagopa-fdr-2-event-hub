@@ -25,6 +25,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class RecoveryPublicationPresenceServiceTest {
@@ -43,15 +45,16 @@ class RecoveryPublicationPresenceServiceTest {
   private final RecoveryPublicationPresenceService service =
       new RecoveryPublicationPresenceService(repository);
 
-  @Test
-  void shouldCompare250PublicationsInOneRepositoryQuery() throws Exception {
-    var configured = new RecoveryPublicationPresenceService(repository, 250);
-    var sources = java.util.stream.LongStream.rangeClosed(1, 250)
+  @ParameterizedTest
+  @ValueSource(ints = {250, 5000, 10000})
+  void shouldCompareConfiguredPublicationsInOneRepositoryQuery(int size) throws Exception {
+    var configured = new RecoveryPublicationPresenceService(repository, size);
+    var sources = java.util.stream.LongStream.rangeClosed(1, size)
         .mapToObj(i -> source(i, new UUID(0, i), RecoveryPublicationSource.SourceType.FDR3_JSON)).toList();
     var ids = sources.stream().map(s -> UUID.fromString(s.sessionId())).toList();
     when(repository.findPublicationsByDay(DAY, ids)).thenReturn(List.of());
     var comparisons = configured.compare(DAY, sources);
-    assertEquals(250, comparisons.size());
+    assertEquals(size, comparisons.size());
     assertTrue(comparisons.stream().allMatch(c -> c.presence() == RecoveryPublicationPresenceIndex.Presence.ABSENT));
     verify(repository).findPublicationsByDay(DAY, ids);
     verifyNoMoreInteractions(repository);

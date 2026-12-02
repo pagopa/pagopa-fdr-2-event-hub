@@ -131,7 +131,9 @@ quindi prosegue con la pagina successiva.
 `RECOVERY_JOB_PAGE_SIZE` indica il numero massimo di identificativi di job
 letti da Azure Table Storage quando la coda interna del dispatcher è vuota.
 
-La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I valori configurati sono 100 in UAT e 500 in PROD. Il batch ADX è configurato tramite `RECOVERY_ADX_BATCH_SIZE` (default 100, valori ammessi 1–500): 100 in DEV/UAT e 250 in PROD. Le letture degli item e la pagina di esecuzione restano limitate a 100. Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+La discovery ammette fino a 10.000 candidati per pagina PostgreSQL (default 100). Il batch ADX è configurato tramite `RECOVERY_ADX_BATCH_SIZE` (default 100, valori ammessi 1–10.000). 
+Le letture degli item e la pagina di esecuzione restano limitate a 100. 
+Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
 
 `RECOVERY_ADX_BATCH_SIZE` limita le pubblicazioni confrontate in ogni richiesta ADX. 
 Le richieste restano sequenziali e non vengono accorpate tra pagine PostgreSQL: con 500 candidati e una pubblicazione

@@ -17,7 +17,7 @@ import java.util.UUID;
 
 public final class RecoveryPublicationPageService {
 
-  public static final int MAX_DISCOVERY_PAGE_SIZE = 500;
+  public static final int MAX_DISCOVERY_PAGE_SIZE = 10_000;
 
   private final RecoveryPublicationDiscoveryItemRepository itemRepository;
   private final RecoveryPublicationBatchService batchService;

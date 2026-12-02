@@ -18,7 +18,7 @@ class RecoveryPublicationConfigurationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {1, 100, 250, 500})
+  @ValueSource(ints = {1, 100, 250, 500, 5000, 10000})
   void shouldReadAdxBatchSize(int size) {
     var environment = validEnvironment();
     environment.put("RECOVERY_ADX_BATCH_SIZE", Integer.toString(size));
@@ -26,7 +26,7 @@ class RecoveryPublicationConfigurationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"0", "-1", "501", "invalid", ""})
+  @ValueSource(strings = {"0", "-1", "10001", "invalid", ""})
   void shouldRejectInvalidAdxBatchSize(String size) {
     var environment = validEnvironment();
     environment.put("RECOVERY_ADX_BATCH_SIZE", size);

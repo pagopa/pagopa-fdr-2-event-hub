@@ -25,6 +25,7 @@ import java.util.stream.IntStream;
 import java.util.stream.Collectors;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -54,6 +55,40 @@ class RecoveryPublicationPageServiceTest {
   private final RecoveryFlowCandidate first = candidate(1L);
   private final RecoveryFlowCandidate second = candidate(2L);
   private final RecoveryFlowCandidate third = candidate(3L);
+
+  @ParameterizedTest
+  @CsvSource({"5000,5000", "10000,5000", "10000,10000", "5000,250"})
+  void shouldProcessLargePagesWithIndependentAdxAndStorageBatches(int pageSize, int adxBatchSize)
+      throws Exception {
+    var configured = new RecoveryPublicationPageService(repository, batchService, factory, adxBatchSize);
+    var page = IntStream.rangeClosed(1, pageSize).mapToObj(i -> candidate(i)).toList();
+    var persisted = new HashMap<Long, RecoveryPublicationDiscoveryItem>();
+    var comparisonSizes = new java.util.ArrayList<Integer>();
+    when(repository.findForPage(eq(JOB_ID), eq(DAY), anyList())).thenAnswer(invocation -> {
+      List<RecoveryFlowCandidate> batch = invocation.getArgument(2);
+      assertTrue(batch.size() <= 100);
+      return batch.stream().filter(c -> persisted.containsKey(c.flowId()))
+          .collect(Collectors.toMap(RecoveryFlowCandidate::flowId, c -> persisted.get(c.flowId())));
+    });
+    when(batchService.compare(eq(DAY), anyList())).thenAnswer(invocation -> {
+      List<RecoveryFlowCandidate> batch = invocation.getArgument(1);
+      comparisonSizes.add(batch.size());
+      return batch.stream().map(RecoveryPublicationPageServiceTest::batchResult).toList();
+    });
+    when(repository.createOrRead(any())).thenAnswer(invocation -> {
+      RecoveryPublicationDiscoveryItem item = invocation.getArgument(0);
+      persisted.put(item.candidate().flowId(), item);
+      return created(item);
+    });
+    var result = configured.process(JOB_ID, DAY, page, ownership);
+    assertEquals(page, result.stream().map(RecoveryPublicationDiscoveryItem::candidate).toList());
+    int expectedQueries = (pageSize + adxBatchSize - 1) / adxBatchSize;
+    assertEquals(expectedQueries, comparisonSizes.size());
+    assertTrue(comparisonSizes.stream().allMatch(size -> size <= adxBatchSize));
+    assertEquals(pageSize, comparisonSizes.stream().mapToInt(Integer::intValue).sum());
+    assertEquals(result, configured.process(JOB_ID, DAY, page, ownership));
+    assertEquals(expectedQueries, comparisonSizes.size());
+  }
 
   @Test
   void shouldUseTwoAdxBatchesFor500CandidatesAndKeepStorageReadsWithin100() throws Exception {
@@ -278,8 +313,8 @@ class RecoveryPublicationPageServiceTest {
   }
 
   @Test
-  void shouldRejectPageAbove500BeforeAccessingDependencies() {
-    var page = IntStream.rangeClosed(1, 501).mapToObj(i -> candidate(i)).toList();
+  void shouldRejectPageAbove10000BeforeAccessingDependencies() {
+    var page = IntStream.rangeClosed(1, 10001).mapToObj(i -> candidate(i)).toList();
     assertThrows(IllegalArgumentException.class,
         () -> service.process(JOB_ID, DAY, page, ownership));
     verifyNoInteractions(repository, batchService, ownership);

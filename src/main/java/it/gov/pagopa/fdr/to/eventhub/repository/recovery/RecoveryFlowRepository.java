@@ -14,7 +14,7 @@ import javax.sql.DataSource;
 
 public final class RecoveryFlowRepository {
 
-  private static final int MAX_PAGE_SIZE = 1000;
+  private static final int MAX_PAGE_SIZE = 10_000;
 
   private static final String FIND_PAGE_SQL = """
           WITH page AS MATERIALIZED (
