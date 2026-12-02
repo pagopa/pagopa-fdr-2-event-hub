@@ -70,12 +70,24 @@ class RecoveryAdxPublicationQueryTest {
         first.text().contains(
             "DATA_ESITO_SINGOLO_PAGAMENTO == recoveryDay"));
 
-    assertTrue(
-        first.text().indexOf("where tostring(UNIQUE_ID)")
-            < first.text().indexOf("summarize"));
+    assertTrue(first.text().contains("| where UNIQUE_ID in (requestedIds)"));
+    assertTrue(first.text().indexOf("| where UNIQUE_ID in (requestedIds)")
+        < first.text().indexOf("summarize"));
+    assertTrue(first.text().contains("PublicationId = UNIQUE_ID"));
+    assertFalse(first.text().contains("tostring("));
+    assertFalse(first.text().contains("tolower("));
+    assertFalse(first.text().contains("in~"));
 
     assertTrue(first.text().contains("PublicationId"));
     assertTrue(first.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldBindCanonicalLowercaseUuidEvenWhenInputUsesUppercase() {
+    var uppercase = UUID.fromString("6FD3E2EB-1D1D-4068-BA74-FA9866141524");
+    var query = new RecoveryAdxPublicationQuery(DAY, List.of(uppercase));
+    assertEquals("[\"6fd3e2eb-1d1d-4068-ba74-fa9866141524\"]",
+        query.parameters().get("recoveryPublicationIds"));
   }
 
   @Test

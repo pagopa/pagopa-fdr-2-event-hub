@@ -28,10 +28,10 @@ public final class RecoveryAdxPublicationQuery {
       let requestedIds = parse_json(recoveryPublicationIds);
       IUV_RENDICONTATI
       | where DATA_ESITO_SINGOLO_PAGAMENTO == recoveryDay
-      | where tostring(UNIQUE_ID) in~ (requestedIds)
+      | where UNIQUE_ID in (requestedIds)
       | summarize PresentRows = count()
           by ID_FLUSSO, PSP, ID_DOMINIO,
-             PublicationId = tolower(tostring(UNIQUE_ID))
+             PublicationId = UNIQUE_ID
       | take %d
       """.formatted(MAX_RESULT_GROUPS + 1);
 
