@@ -31,7 +31,7 @@ La risposta `202 Accepted` restituisce il `jobId`: indica che la richiesta è st
 
 La discovery restituisce i candidati esaminati (`candidateCount`), assenti (`absentCandidateCount`), presenti (`presentCandidateCount`) e non risolti (`unresolvedCandidateCount`). `pageCount` e `lastFlowId` permettono di monitorare l’avanzamento.
 
-I conteggi riguardano le pubblicazioni dei flussi per giornata, non il numero di pagamenti.
+I contatori riguardano i candidati PostgreSQL, cioè le revisioni di flusso della giornata. Un candidato può comprendere più pubblicazioni XML: viene conteggiato come assente se almeno una è assente, oppure come presente se tutte sono presenti.
 La presenza è verificata in `IUV_RENDICONTATI` per giornata di pagamento e identificativo di pubblicazione (`UNIQUE_ID`), con la corrispondenza di flusso, PSP ed ente.
 
 ## 3. Recuperare i dati
@@ -78,15 +78,20 @@ Le due API non richiedono body. I job negli stati `COMPLETED` o `FAILED` non rip
 
 Gli item si consultano in `fdrrecoveryitems`, cercando il `jobId` e la giornata (es. PartitionKey eq 'jobId_2026-10-08' and Status eq 'UNRESOLVED').
 
+`ABSENT`, `PRESENT_UNVERIFIED` e `UNRESOLVED` descrivono l’esito della discovery. 
+`PENDING`, `SENDING`, `SENT`, `SKIPPED_PRESENT` e `UNCERTAIN` descrivono gli item di esecuzione dell’invio.
+
 | Stato | Significato / azione |
 |---|---|
-| `ABSENT` | Nessun evento rilevato in ADX per la pubblicazione e la giornata; candidato al recupero. |
-| `PRESENT_UNVERIFIED` | Evento presente. Non c'è garanzia che sia completo di tutti i pagamenti, lo si da per assodato. |
+| `ABSENT` | Almeno una pubblicazione associata al candidato è assente in ADX per la giornata; vengono recuperate soltanto quelle assenti. |
+| `PRESENT_UNVERIFIED` |    Tutte le pubblicazioni selezionate risultano presenti. Il controllo non verifica la completezza di tutti i relativi pagamenti. |
 | `UNRESOLVED` | Sorgente non determinabile o non utilizzabile: nessun invio per l’item. Leggere `UnresolvedReason` e `DiagnosticDetails`. |
 | `PENDING` / `SENDING` | Invio da avviare / tentativo avviato. Se persiste, controllare log e stato del worker. |
 | `SENT` | Event Hub ha confermato l’invio; attendere e verificare l’ingestione ADX. |
 | `SKIPPED_PRESENT` | Al controllo prima dell’invio sono stati trovati eventi in ADX; invio saltato. |
 | `UNCERTAIN` | Invio dall’esito incerto, anche parziale. Confrontare i pagamenti in ADX prima di qualsiasi nuovo recupero. |
+
+Per gli item con più pubblicazioni XML, i dettagli delle sorgenti e dei rispettivi esiti sono salvati nei campi `PublicationsJson0`, `PublicationsJson1`, ecc.; `PublicationChunks` indica il numero di parti da leggere.
 
 ## Errori e analisi
 
@@ -95,7 +100,9 @@ Gli item si consultano in `fdrrecoveryitems`, cercando il `jobId` e la giornata 
 | `SIZE_LIMIT_EXCEEDED` | Nei dettagli verificare sorgente/blob, `Stage`, `LimitBytes` e `ObservedBytesAtLeast`. Valutare dimensione reale e memoria disponibile prima di alzare il limite. |
 | `CANDIDATE_LIMIT_EXCEEDED` | Il numero di blob FDR1 con lo stesso prefisso supera il limite configurato. Controllare `xmlContainer`, `xmlPrefix`, `xmlCandidateLimit` e `xmlObservedCandidatesAtLeast` nei dettagli dell’item. Nessuna sorgente viene selezionata dall’elenco incompleto. Se i candidati sono legittimi, valutare un aumento mirato di `RECOVERY_MAX_FDR1_CANDIDATES` e creare un nuovo dry-run sulla giornata interessata. |
 | Sorgente assente o identità incoerente (`NO_CANDIDATES`, `NO_MATCH`, differenze JSON) | Verificare disponibilità del blob, revisione, identificativo flusso, PSP e dominio rispetto a PostgreSQL. |
-| `AMBIGUOUS_MATCH`, `CONFLICTING_ORIGINS`, `ORIGIN_UNDETERMINED` | Controllare le sorgenti candidate, i metadati `elaborate`, `serviceIdentifier`, `sessionId` e la corrispondenza dei pagamenti. |
+| `CONFLICTING_SESSION` | XML originali compatibili con la stessa sessione hanno contenuti decompressi differenti. Analizzare i blob coinvolti: nessuna copia viene scelta arbitrariamente. |
+| `CONFLICTING_ORIGINS` | Risultano originali sia il JSON FDR3 sia gli XML compatibili. Verificare i metadati elaborate delle sorgenti. |
+| `ORIGIN_UNDETERMINED` | Non è stata individuata alcuna sorgente originale utilizzabile. Non viene effettuato fallback su copie con elaborate=false. |
 | `METADATA_UNRESOLVED` / `INCONSISTENT_REPORT` | Leggere il dettaglio: metadati mancanti/non validi, identità discordante o numero di pagamenti incoerente. Correggere la causa sulla sorgente. |
 | `UNCERTAIN` o `SENDING` persistente | Correlare item di esecuzione e log tramite `jobId`, giornata e `flowId`; controllare tentativo, batch/eventi confermati e pagamenti effettivamente presenti in ADX. |
 | Event Hub `server-busy` / `50002` / `102` | Throttling durante la pubblicazione: controllare capacità e metriche del namespace, traffico concorrente, retry ed esiti degli item. Non avviare job duplicati per accelerare; se serve sospendere, usare pause. Un invio incerto richiede l’analisi prevista per `UNCERTAIN`. |
