@@ -56,7 +56,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldRejectMultipleXmlBlobsWithTheSameSession() {
+  void shouldRejectRepeatedSessionWithoutContentFingerprint() {
     var first = xml(true).source();
     var xml = new RecoveryFdr1SourceResolver.Unresolved(
         RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, first));
@@ -234,6 +234,73 @@ class RecoveryPublicationSourceSelectorTest {
     assertEquals(Set.of(JSON_SESSION, XML_SESSION), selected.sources().stream()
         .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
     assertEquals(2, selected.sources().size());
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void shouldSelectOneIdenticalCopyIndependentlyOfListingOrder(boolean reverseOrder) {
+    var first = xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64));
+    var second = xmlCopy("z.xml.zip", XML_SESSION, "a".repeat(64));
+    var matches = reverseOrder ? List.of(second, first) : List.of(first, second);
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selectCopies(matches));
+
+    assertEquals(1, selected.sources().size());
+    assertEquals(XML_SESSION, selected.sources().get(0).sessionId());
+    assertEquals("a.xml.zip", selected.sources().get(0).blob().blobName());
+  }
+
+  @Test
+  void shouldRejectDifferentContentForTheSameSession() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, "b".repeat(64)))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldCheckAllCopiesBeforeSelectingASession() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("c.xml.zip", XML_SESSION, "b".repeat(64)))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldRejectDuplicateWhenOneFingerprintIsMissing() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, null))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldKeepDistinctSessionsEvenWhenContentIsIdentical() {
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selectCopies(List.of(
+            xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+            xmlCopy("b.xml.zip", JSON_SESSION, "a".repeat(64)))));
+    assertEquals(2, selected.sources().size());
+    assertEquals(Set.of(XML_SESSION, JSON_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+  }
+
+  private RecoveryPublicationSourceSelector.Selection selectCopies(
+      List<RecoveryFdr1SourceVerifier.Inspected> matches) {
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, new java.util.ArrayList<>(matches));
+    return selector.select(evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml));
+  }
+
+  private RecoveryFdr1SourceVerifier.Inspected xmlCopy(
+      String blobName, String sessionId, String fingerprint) {
+    var original = xml(true).source().source();
+    var snapshot = new RecoveryBlobSnapshot("fdr1-flows", blobName, "etag-copy", 100L, Map.of());
+    var inspected = new RecoveryFdr1SourceInspector.Inspection(candidate, snapshot,
+        original.envelope(), original.report(), original.comparison(), fingerprint);
+    return new RecoveryFdr1SourceVerifier.Inspected(inspected,
+        new RecoveryFdr1BlobMetadataInspector.Valid(sessionId, true));
   }
 
   private RecoveryPublicationSourceInspector.Inspection evidence(

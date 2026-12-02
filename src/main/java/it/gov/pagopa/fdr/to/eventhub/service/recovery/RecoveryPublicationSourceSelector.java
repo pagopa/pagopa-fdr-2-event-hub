@@ -99,16 +99,28 @@ public final class RecoveryPublicationSourceSelector {
   private Selection selectXmlPublications(
       java.util.List<RecoveryFdr1SourceVerifier.Inspected> matches,
       RecoveryPublicationSourceInspector.Inspection inspection) {
-    var sessions = new java.util.HashSet<java.util.UUID>();
-    var sources = new java.util.ArrayList<RecoveryPublicationSource>();
-    for (var match : matches) {
-      var source = mapper.map(new RecoveryFdr1SourceResolver.Resolved(match)).scopedToSession();
-      if (!sessions.add(java.util.UUID.fromString(source.sessionId()))) {
+    var bySession = new java.util.LinkedHashMap<java.util.UUID,
+        RecoveryFdr1SourceVerifier.Inspected>();
+    var ordered = matches.stream().sorted(java.util.Comparator
+        .comparing((RecoveryFdr1SourceVerifier.Inspected match) -> match.source().blob().blobName())
+        .thenComparing(match -> match.source().blob().etag())).toList();
+    for (var match : ordered) {
+      var session = java.util.UUID.fromString(match.metadata().sessionId());
+      var previous = bySession.putIfAbsent(session, match);
+      if (previous != null && !sameXmlContent(previous, match)) {
         return new Unresolved(UnresolvedReason.CONFLICTING_SESSION, inspection);
       }
-      sources.add(source);
     }
-    sources.sort(java.util.Comparator.comparing(RecoveryPublicationSource::sessionId));
+    var sources = bySession.values().stream()
+        .map(match -> mapper.map(new RecoveryFdr1SourceResolver.Resolved(match)).scopedToSession())
+        .sorted(java.util.Comparator.comparing(RecoveryPublicationSource::sessionId)).toList();
     return new SelectedPublications(sources, inspection);
+  }
+
+  private static boolean sameXmlContent(RecoveryFdr1SourceVerifier.Inspected first,
+      RecoveryFdr1SourceVerifier.Inspected second) {
+    String fingerprint = first.source().decompressedXmlSha256();
+    return fingerprint != null && !fingerprint.isBlank()
+        && fingerprint.equals(second.source().decompressedXmlSha256());
   }
 }
