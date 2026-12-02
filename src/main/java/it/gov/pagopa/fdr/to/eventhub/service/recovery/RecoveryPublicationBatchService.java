@@ -47,6 +47,7 @@ public final class RecoveryPublicationBatchService {
   private final RecoveryPublicationSourceSelector sourceSelector;
   private final RecoveryPublicationPresenceService presenceService;
   private final RecoveryFdr1PaymentEventReader xmlReader;
+  private final int batchSize;
 
   public RecoveryPublicationBatchService(
       RecoveryPublicationSourceInspector sourceInspector,
@@ -58,6 +59,13 @@ public final class RecoveryPublicationBatchService {
   public RecoveryPublicationBatchService(RecoveryPublicationSourceInspector sourceInspector,
       RecoveryPublicationSourceSelector sourceSelector, RecoveryPublicationPresenceService presenceService,
       RecoveryFdr1PaymentEventReader xmlReader) {
+    this(sourceInspector, sourceSelector, presenceService, xmlReader, RecoveryAdxPublicationQuery.MAX_PUBLICATIONS);
+  }
+
+  public RecoveryPublicationBatchService(RecoveryPublicationSourceInspector sourceInspector,
+      RecoveryPublicationSourceSelector sourceSelector, RecoveryPublicationPresenceService presenceService,
+      RecoveryFdr1PaymentEventReader xmlReader, int batchSize) {
+    this.batchSize = RecoveryAdxPublicationQuery.validateBatchSize(batchSize);
     this.xmlReader = xmlReader;
     this.sourceInspector = Objects.requireNonNull(sourceInspector);
     this.sourceSelector = Objects.requireNonNull(sourceSelector);
@@ -73,7 +81,7 @@ public final class RecoveryPublicationBatchService {
     Objects.requireNonNull(candidates, "candidates is required");
 
     if (candidates.size()
-        > RecoveryAdxPublicationQuery.MAX_PUBLICATIONS) {
+        > batchSize) {
       throw new IllegalArgumentException(
           "Candidate batch exceeds the supported size");
     }
@@ -101,8 +109,8 @@ public final class RecoveryPublicationBatchService {
     }
 
     List<RecoveryPublicationPresenceIndex.Comparison> comparisons = new ArrayList<>();
-    for (int start = 0; start < sources.size(); start += RecoveryAdxPublicationQuery.MAX_PUBLICATIONS) {
-      int end = Math.min(start + RecoveryAdxPublicationQuery.MAX_PUBLICATIONS, sources.size());
+    for (int start = 0; start < sources.size(); start += batchSize) {
+      int end = Math.min(start + batchSize, sources.size());
       comparisons.addAll(presenceService.compare(paymentDay, List.copyOf(sources.subList(start, end))));
     }
 

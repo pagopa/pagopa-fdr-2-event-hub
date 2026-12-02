@@ -13,6 +13,28 @@ import org.junit.jupiter.params.provider.ValueSource;
 class RecoveryPublicationConfigurationTest {
 
   @Test
+  void shouldDefaultAdxBatchTo100() {
+    assertEquals(100, RecoveryPublicationConfiguration.fromEnvironment(validEnvironment()).adxBatchSize());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 100, 250, 500})
+  void shouldReadAdxBatchSize(int size) {
+    var environment = validEnvironment();
+    environment.put("RECOVERY_ADX_BATCH_SIZE", Integer.toString(size));
+    assertEquals(size, RecoveryPublicationConfiguration.fromEnvironment(environment).adxBatchSize());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"0", "-1", "501", "invalid", ""})
+  void shouldRejectInvalidAdxBatchSize(String size) {
+    var environment = validEnvironment();
+    environment.put("RECOVERY_ADX_BATCH_SIZE", size);
+    assertThrows(IllegalArgumentException.class,
+        () -> RecoveryPublicationConfiguration.fromEnvironment(environment));
+  }
+
+  @Test
   void shouldReadExplicitLimits() {
     var configuration =
         RecoveryPublicationConfiguration.fromEnvironment(

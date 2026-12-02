@@ -207,7 +207,8 @@ public final class RecoveryDryRunRuntime implements AutoCloseable {
         new RecoveryAdxRepository(
             adxFactory.client(),
             adxConfiguration.database(),
-            adxConfiguration.queryTimeoutSeconds());
+            adxConfiguration.queryTimeoutSeconds(),
+            settings.publication().adxBatchSize());
 
     var flows =
         new RecoveryFlowRepository(

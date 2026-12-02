@@ -9,7 +9,16 @@ import java.util.stream.Collectors;
 
 public final class RecoveryAdxPublicationQuery {
 
+  // Legacy default also used by the independent execution page limit.
   public static final int MAX_PUBLICATIONS = 100;
+  public static final int MAX_BATCH_SIZE = 500;
+
+  public static int validateBatchSize(int size) {
+    if (size < 1 || size > MAX_BATCH_SIZE) {
+      throw new IllegalArgumentException("RECOVERY_ADX_BATCH_SIZE must be between 1 and " + MAX_BATCH_SIZE);
+    }
+    return size;
+  }
   public static final int MAX_RESULT_GROUPS = 10_000;
 
   private static final String QUERY = """
@@ -32,15 +41,20 @@ public final class RecoveryAdxPublicationQuery {
       LocalDate paymentDay,
       Collection<UUID> publicationIds) {
 
+    this(paymentDay, publicationIds, MAX_PUBLICATIONS);
+  }
+
+  public RecoveryAdxPublicationQuery(LocalDate paymentDay, Collection<UUID> publicationIds, int batchSize) {
+    validateBatchSize(batchSize);
     Objects.requireNonNull(paymentDay, "paymentDay is required");
     Objects.requireNonNull(
         publicationIds, "publicationIds is required");
 
     if (publicationIds.isEmpty()
-        || publicationIds.size() > MAX_PUBLICATIONS) {
+        || publicationIds.size() > batchSize) {
       throw new IllegalArgumentException(
           "publicationIds must contain between 1 and "
-              + MAX_PUBLICATIONS + " entries");
+              + batchSize + " entries");
     }
 
     String idsJson =

@@ -23,6 +23,21 @@ class RecoveryAdxPublicationQueryTest {
       UUID.fromString("24fea4e9-c5d3-4d21-b74b-d51be0774d11");
 
   @Test
+  void shouldAcceptConfigured250SessionQueryAndKeepResultGuard() {
+    var publications = ids(250);
+    var query = new RecoveryAdxPublicationQuery(DAY, publications, 250);
+    assertTrue(query.parameters().get("recoveryPublicationIds").contains(publications.get(249).toString()));
+    assertTrue(query.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldRejectIdsAboveConfiguredLimit() {
+    var publications = ids(251);
+    assertThrows(IllegalArgumentException.class,
+        () -> new RecoveryAdxPublicationQuery(DAY, publications, 250));
+  }
+
+  @Test
   void shouldBuildDayAndPublicationParameters() {
     var query =
         new RecoveryAdxPublicationQuery(

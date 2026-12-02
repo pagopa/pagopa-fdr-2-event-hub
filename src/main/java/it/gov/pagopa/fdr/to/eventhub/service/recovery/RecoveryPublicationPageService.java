@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -21,12 +22,21 @@ public final class RecoveryPublicationPageService {
   private final RecoveryPublicationDiscoveryItemRepository itemRepository;
   private final RecoveryPublicationBatchService batchService;
   private final RecoveryPublicationDiscoveryItemFactory itemFactory;
+  private final int adxBatchSize;
+  private static final int ITEM_READ_BATCH_SIZE = 100;
 
   public RecoveryPublicationPageService(
       RecoveryPublicationDiscoveryItemRepository itemRepository,
       RecoveryPublicationBatchService batchService,
       RecoveryPublicationDiscoveryItemFactory itemFactory) {
 
+    this(itemRepository, batchService, itemFactory, RecoveryAdxPublicationQuery.MAX_PUBLICATIONS);
+  }
+
+  public RecoveryPublicationPageService(RecoveryPublicationDiscoveryItemRepository itemRepository,
+      RecoveryPublicationBatchService batchService, RecoveryPublicationDiscoveryItemFactory itemFactory,
+      int adxBatchSize) {
+    this.adxBatchSize = RecoveryAdxPublicationQuery.validateBatchSize(adxBatchSize);
     this.itemRepository = Objects.requireNonNull(itemRepository);
     this.batchService = Objects.requireNonNull(batchService);
     this.itemFactory = Objects.requireNonNull(itemFactory);
@@ -56,8 +66,8 @@ public final class RecoveryPublicationPageService {
     }
 
     List<RecoveryPublicationDiscoveryItem> results = new ArrayList<>(page.size());
-    for (int start = 0; start < page.size(); start += RecoveryAdxPublicationQuery.MAX_PUBLICATIONS) {
-      int end = Math.min(start + RecoveryAdxPublicationQuery.MAX_PUBLICATIONS, page.size());
+    for (int start = 0; start < page.size(); start += adxBatchSize) {
+      int end = Math.min(start + adxBatchSize, page.size());
       results.addAll(processBatch(jobId, day, page.subList(start, end), requireOwnership));
     }
     return List.copyOf(results);
@@ -70,13 +80,7 @@ public final class RecoveryPublicationPageService {
       Runnable requireOwnership)
       throws IOException, DataClientException, DataServiceException {
 
-    requireOwnership.run();
-
-    var saved =
-        new HashMap<>(
-            itemRepository.findForPage(jobId, day, page));
-
-    requireOwnership.run();
+    var saved = readSavedItems(jobId, day, page, requireOwnership);
 
     var missing =
         page.stream()
@@ -103,6 +107,18 @@ public final class RecoveryPublicationPageService {
     return page.stream()
         .map(candidate -> saved.get(candidate.flowId()))
         .toList();
+  }
+
+  private Map<Long, RecoveryPublicationDiscoveryItem> readSavedItems(UUID jobId, LocalDate day,
+      List<RecoveryFlowCandidate> page, Runnable requireOwnership) {
+    Map<Long, RecoveryPublicationDiscoveryItem> saved = new HashMap<>();
+    for (int start = 0; start < page.size(); start += ITEM_READ_BATCH_SIZE) {
+      requireOwnership.run();
+      int end = Math.min(start + ITEM_READ_BATCH_SIZE, page.size());
+      saved.putAll(itemRepository.findForPage(jobId, day, page.subList(start, end)));
+      requireOwnership.run();
+    }
+    return saved;
   }
 
   private List<RecoveryPublicationDiscoveryItem> discoverMissing(

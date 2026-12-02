@@ -13,10 +13,16 @@ import java.util.UUID;
 public final class RecoveryPublicationPresenceService {
 
   private final RecoveryAdxRepository repository;
+  private final int batchSize;
 
   public RecoveryPublicationPresenceService(
       RecoveryAdxRepository repository) {
 
+    this(repository, RecoveryAdxPublicationQuery.MAX_PUBLICATIONS);
+  }
+
+  public RecoveryPublicationPresenceService(RecoveryAdxRepository repository, int batchSize) {
+    this.batchSize = RecoveryAdxPublicationQuery.validateBatchSize(batchSize);
     this.repository =
         Objects.requireNonNull(repository, "repository is required");
   }
@@ -29,10 +35,10 @@ public final class RecoveryPublicationPresenceService {
     Objects.requireNonNull(paymentDay, "paymentDay is required");
     Objects.requireNonNull(sources, "sources is required");
 
-    if (sources.size() > RecoveryAdxPublicationQuery.MAX_PUBLICATIONS) {
+    if (sources.size() > batchSize) {
       throw new IllegalArgumentException(
           "sources must contain at most "
-              + RecoveryAdxPublicationQuery.MAX_PUBLICATIONS
+              + batchSize
               + " entries");
     }
 

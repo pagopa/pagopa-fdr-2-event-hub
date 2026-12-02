@@ -51,6 +51,31 @@ class RecoveryPublicationBatchServiceTest {
   private final RecoveryFlowCandidate third = candidate(3L);
 
   @Test
+  void shouldSplitExpandedXmlPublicationsAtConfigured250() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var sources = java.util.stream.IntStream.rangeClosed(1, 501)
+        .mapToObj(i -> new RecoveryPublicationSource(first,
+            new RecoveryBlobSnapshot("fdr1-flows", "session-" + i, "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR1_XML, new UUID(0, i).toString(),
+            template.eventFlowDate(), true)).toList();
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(sources, evidence));
+    var sizes = new java.util.ArrayList<Integer>();
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> batch = invocation.getArgument(1);
+      sizes.add(batch.size());
+      return batch.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var configured = new RecoveryPublicationBatchService(sourceInspector, sourceSelector, presenceService, null, 250);
+    var results = configured.compare(DAY, List.of(first));
+    var group = assertInstanceOf(RecoveryPublicationBatchService.ComparedPublications.class, results.get(0));
+    assertEquals(501, group.comparisons().size());
+    assertEquals(List.of(250, 250, 1), sizes);
+  }
+
+  @Test
   void shouldExcludeXmlPublicationsWithoutPaymentsForTheRequestedDay() throws Exception {
     var evidence = evidence(first);
     var template = stubSelected(first);

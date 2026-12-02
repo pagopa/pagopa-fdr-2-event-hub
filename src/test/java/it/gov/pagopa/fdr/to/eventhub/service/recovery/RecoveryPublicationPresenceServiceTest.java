@@ -44,6 +44,20 @@ class RecoveryPublicationPresenceServiceTest {
       new RecoveryPublicationPresenceService(repository);
 
   @Test
+  void shouldCompare250PublicationsInOneRepositoryQuery() throws Exception {
+    var configured = new RecoveryPublicationPresenceService(repository, 250);
+    var sources = java.util.stream.LongStream.rangeClosed(1, 250)
+        .mapToObj(i -> source(i, new UUID(0, i), RecoveryPublicationSource.SourceType.FDR3_JSON)).toList();
+    var ids = sources.stream().map(s -> UUID.fromString(s.sessionId())).toList();
+    when(repository.findPublicationsByDay(DAY, ids)).thenReturn(List.of());
+    var comparisons = configured.compare(DAY, sources);
+    assertEquals(250, comparisons.size());
+    assertTrue(comparisons.stream().allMatch(c -> c.presence() == RecoveryPublicationPresenceIndex.Presence.ABSENT));
+    verify(repository).findPublicationsByDay(DAY, ids);
+    verifyNoMoreInteractions(repository);
+  }
+
+  @Test
   void shouldCompareRevisionsSeparatelyWithOneQuery() throws Exception {
     var first =
         source(1L, FIRST, RecoveryPublicationSource.SourceType.FDR3_JSON);

@@ -121,6 +121,7 @@ La query di discovery deduplica le coppie `(flow_id, flow_date)` dei pagamenti d
 |---|---|---|---|
 | `RECOVERY_DISCOVERY_PAGE_SIZE` | 10 | 100 | 500 |
 | `RECOVERY_JOB_PAGE_SIZE` | 10 | 10 | 10 |
+| `RECOVERY_ADX_BATCH_SIZE` | 100 | 100 | 250 |
 
 `RECOVERY_DISCOVERY_PAGE_SIZE` indica il numero massimo di revisioni di flusso
 candidate estratte dal database storico per ogni pagina della discovery di una
@@ -130,7 +131,11 @@ quindi prosegue con la pagina successiva.
 `RECOVERY_JOB_PAGE_SIZE` indica il numero massimo di identificativi di job
 letti da Azure Table Storage quando la coda interna del dispatcher è vuota.
 
-La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I valori configurati sono 100 in UAT e 500 in PROD. ADX e le letture degli item rimangono suddivisi in batch da massimo 100; anche la pagina di esecuzione del recupero è limitata a 100. Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I valori configurati sono 100 in UAT e 500 in PROD. Il batch ADX è configurato tramite `RECOVERY_ADX_BATCH_SIZE` (default 100, valori ammessi 1–500): 100 in DEV/UAT e 250 in PROD. Le letture degli item e la pagina di esecuzione restano limitate a 100. Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+
+`RECOVERY_ADX_BATCH_SIZE` limita le pubblicazioni confrontate in ogni richiesta ADX. 
+Le richieste restano sequenziali e non vengono accorpate tra pagine PostgreSQL: con 500 candidati e una pubblicazione
+per candidato, PROD esegue 2 query ADX da 250 durante la discovery. 
 
 ## Selezione delle sorgenti e pubblicazioni XML multiple
 

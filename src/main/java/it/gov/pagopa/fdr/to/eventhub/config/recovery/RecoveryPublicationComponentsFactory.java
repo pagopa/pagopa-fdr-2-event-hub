@@ -106,7 +106,8 @@ public final class RecoveryPublicationComponentsFactory {
         new RecoveryPublicationBatchService(
             sourceInspector,
             selector,
-            new RecoveryPublicationPresenceService(adx), xmlReader);
+            new RecoveryPublicationPresenceService(adx, configuration.adxBatchSize()), xmlReader,
+            configuration.adxBatchSize());
 
     var items =
         new RecoveryPublicationDiscoveryItemRepository(
@@ -122,7 +123,7 @@ public final class RecoveryPublicationComponentsFactory {
         new RecoveryPublicationPageService(
             items,
             batchService,
-            new RecoveryPublicationDiscoveryItemFactory());
+            new RecoveryPublicationDiscoveryItemFactory(), configuration.adxBatchSize());
 
     var persisted =
         new RecoveryPersistedPublicationDiscoveryService(
