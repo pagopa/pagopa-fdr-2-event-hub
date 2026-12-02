@@ -25,6 +25,7 @@ import it.gov.pagopa.fdr.to.eventhub.model.eventhub.FlowTxEventModel;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr1.FlussoRendicontazione;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr3.Flow;
 import it.gov.pagopa.fdr.to.eventhub.parser.FDR1XmlStAXParser;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 import it.gov.pagopa.fdr.to.eventhub.util.CommonUtil;
 import it.gov.pagopa.fdr.to.eventhub.util.ErrorCodes;
 import it.gov.pagopa.fdr.to.eventhub.util.SampleContentFileUtil;
@@ -100,7 +101,8 @@ class BlobProcessingFunctionTest {
             eventHubClientFlowTx,
             eventHubClientReportedIUV,
             aiTelemetryClientMock,
-            mockFDR1XmlParser);
+            mockFDR1XmlParser,
+            new BlobTagService(aiTelemetryClientMock));
     lenient().when(eventHubClientFlowTx.createBatch()).thenReturn(mock(EventDataBatch.class));
     lenient().when(eventHubClientReportedIUV.createBatch()).thenReturn(mock(EventDataBatch.class));
   }
@@ -652,7 +654,8 @@ class BlobProcessingFunctionTest {
             eventHubClientFlowTx,
             eventHubClientReportedIUV,
             aiTelemetryClientMock,
-            new FDR1XmlStAXParser());
+            new FDR1XmlStAXParser(),
+            new BlobTagService(aiTelemetryClientMock));
 
     when(executionContext.getRetryContext()).thenReturn(null);
 
@@ -1230,12 +1233,25 @@ class BlobProcessingFunctionTest {
 
     BlobClient blobClient = mock(BlobClient.class);
 
+    Map<String, String> storedTags = new HashMap<>();
+
     when(blobClient.getTags())
-        .thenReturn(Collections.emptyMap());
+        .thenAnswer(invocation -> new HashMap<>(storedTags));
+
+    doAnswer(invocation -> {
+      Map<String, String> newTags = invocation.getArgument(0);
+
+      storedTags.clear();
+      storedTags.putAll(newTags);
+
+      return null;
+    }).when(blobClient).setTags(anyMap());
 
     assertDoesNotThrow(() -> processSuccessfulFDR1(blobClient));
 
-    verify(blobClient, times(1)).setTags(anyMap());
+    verify(blobClient, times(2)).setTags(anyMap());
+
+    assertTrue(storedTags.isEmpty());
   }
 
   @Test
