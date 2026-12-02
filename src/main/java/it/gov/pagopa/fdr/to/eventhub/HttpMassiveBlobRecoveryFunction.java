@@ -31,6 +31,9 @@ import javax.xml.stream.XMLStreamException;
 import lombok.Getter;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXException;
+import com.azure.storage.blob.BlobClient;
+import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 
 /** Azure Functions with Azure Http trigger. */
 public class HttpMassiveBlobRecoveryFunction {
@@ -50,6 +53,7 @@ public class HttpMassiveBlobRecoveryFunction {
   @Getter private final EventHubProducerClient eventHubClientFlowTx;
   @Getter private final EventHubProducerClient eventHubClientReportedIUV;
   private FDR1XmlStAXParser fdr1XmlParser = new FDR1XmlStAXParser();
+  private final BlobTagService blobTagService;
 
   public HttpMassiveBlobRecoveryFunction() {
     this.eventHubClientFlowTx =
@@ -61,15 +65,20 @@ public class HttpMassiveBlobRecoveryFunction {
         CommonUtil.createEventHubClient(
             System.getenv("EVENT_HUB_REPORTEDIUV_CONNECTION_STRING"),
             System.getenv("EVENT_HUB_REPORTEDIUV_NAME"));
+
+    this.blobTagService =
+        new BlobTagService(new AppInsightTelemetryClient());
   }
 
   public HttpMassiveBlobRecoveryFunction(
       EventHubProducerClient eventHubClientFlowTx,
       EventHubProducerClient eventHubClientReportedIUV,
-      FDR1XmlStAXParser fdr1XmlParser) {
+      FDR1XmlStAXParser fdr1XmlParser,
+      BlobTagService blobTagService) {
     this.eventHubClientFlowTx = eventHubClientFlowTx;
     this.eventHubClientReportedIUV = eventHubClientReportedIUV;
     this.fdr1XmlParser = fdr1XmlParser;
+    this.blobTagService = blobTagService;
   }
 
   @FunctionName("HTTPMassiveBlobRecovery")
@@ -264,7 +273,11 @@ public class HttpMassiveBlobRecoveryFunction {
                 "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
                     + " %s]",
                 flowName, fileData.getFileName(), container);
+      } else if (sendFlowEvent && sendPaymentEvents) {
+        // Remove processing tags only after successful full recovery
+        cleanupProcessingTags(container, fileData.getFileName());
       }
+
     }
 
     return error;
@@ -278,4 +291,23 @@ public class HttpMassiveBlobRecoveryFunction {
           "Invalid date format for value: " + dateStr + ". Expected yyyy-MM-dd");
     }
   }
+
+  private void cleanupProcessingTags(String container, String fileName) {
+
+    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING", container, fileName);
+
+      blobTagService.removeBlobProcessingTags(blobClient, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to clean processing tags for blob {} in container {}",
+          fdrType, fileName, container, e);
+    }
+  }
+
 }
