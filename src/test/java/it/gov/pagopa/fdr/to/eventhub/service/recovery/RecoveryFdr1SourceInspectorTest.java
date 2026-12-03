@@ -1,12 +1,14 @@
 package it.gov.pagopa.fdr.to.eventhub.service.recovery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -138,6 +140,38 @@ class RecoveryFdr1SourceInspectorTest {
     assertEquals(comparison, result.comparison());
     assertEquals(envelope, result.envelope());
     assertEquals(report, result.report());
+  }
+
+  @Test
+  void shouldFingerprintXmlBytesInsteadOfGzipHeaders() throws IOException {
+    var firstCompressed = gzip(outerXml);
+    var secondCompressed = firstCompressed.clone();
+    secondCompressed[4] = 1; // Different gzip MTIME, identical decompressed XML.
+    var changedXml = outerXml.clone();
+    changedXml[0] = 99;
+    var changedCompressed = gzip(changedXml);
+    when(contentRepository.download(blob))
+        .thenReturn(firstCompressed, secondCompressed, changedCompressed);
+    var realInspector = new RecoveryFdr1SourceInspector(contentRepository,
+        new RecoveryBlobDecompressor(1024), envelopeReader, payloadDecoder, reportReader,
+        identityMatcher);
+
+    var first = realInspector.inspect(candidate, blob);
+    var second = realInspector.inspect(candidate, blob);
+    var changed = realInspector.inspect(candidate, blob);
+
+    assertEquals(64, first.decompressedXmlSha256().length());
+    assertEquals(first.decompressedXmlSha256(), second.decompressedXmlSha256());
+    assertNotEquals(first.decompressedXmlSha256(), changed.decompressedXmlSha256());
+    verify(contentRepository, times(3)).download(blob);
+  }
+
+  private static byte[] gzip(byte[] bytes) throws IOException {
+    var output = new java.io.ByteArrayOutputStream();
+    try (var gzip = new java.util.zip.GZIPOutputStream(output)) {
+      gzip.write(bytes);
+    }
+    return output.toByteArray();
   }
 
   @Test

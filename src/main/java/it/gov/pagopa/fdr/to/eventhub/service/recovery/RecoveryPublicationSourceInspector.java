@@ -20,19 +20,10 @@ public final class RecoveryPublicationSourceInspector {
 
   private final RecoveryFdr3SourceVerifier fdr3Verifier;
   private final RecoveryFdr1SourceResolver fdr1Resolver;
-  private final RecoveryFdr1ContentResolver contentResolver;
 
   public RecoveryPublicationSourceInspector(
       RecoveryFdr3SourceVerifier fdr3Verifier,
       RecoveryFdr1SourceResolver fdr1Resolver) {
-
-    this(fdr3Verifier, fdr1Resolver, null);
-  }
-
-  public RecoveryPublicationSourceInspector(
-      RecoveryFdr3SourceVerifier fdr3Verifier,
-      RecoveryFdr1SourceResolver fdr1Resolver,
-      RecoveryFdr1ContentResolver contentResolver) {
 
     this.fdr3Verifier =
         Objects.requireNonNull(
@@ -41,8 +32,6 @@ public final class RecoveryPublicationSourceInspector {
     this.fdr1Resolver =
         Objects.requireNonNull(
             fdr1Resolver, "fdr1Resolver is required");
-
-    this.contentResolver = contentResolver;
   }
 
   public Inspection inspect(RecoveryFlowCandidate candidate)
@@ -51,14 +40,13 @@ public final class RecoveryPublicationSourceInspector {
     Objects.requireNonNull(candidate, "candidate is required");
 
     var fdr3 = fdr3Verifier.verify(candidate);
-    var fdr1 = fdr1Resolver.resolve(candidate);
-
-    if (contentResolver != null
-        && fdr3 instanceof RecoveryFdr3SourceVerifier.Verified verified
-        && fdr1 instanceof RecoveryFdr1SourceResolver.Unresolved unresolved) {
-
-      fdr1 = contentResolver.resolve(verified, unresolved);
+    // Inspect both origins when the JSON is verified or missing.
+    // Invalid JSON evidence remains blocking and cannot authorize XML fallback.
+    if (!(fdr3 instanceof RecoveryFdr3SourceVerifier.Verified)
+        && !(fdr3 instanceof RecoveryFdr3SourceVerifier.BlobMissing)) {
+      return new Inspection(candidate, fdr3, new RecoveryFdr1SourceResolver.NotRequired());
     }
+    var fdr1 = fdr1Resolver.resolve(candidate);
 
     return new Inspection(candidate, fdr3, fdr1);
   }

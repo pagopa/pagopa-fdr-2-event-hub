@@ -192,6 +192,19 @@ public final class RecoveryPublicationExecutionDayService {
       Runnable requireOwnership)
       throws IOException, DataClientException, DataServiceException {
 
+    if (item.outcome() instanceof RecoveryPublicationDiscoveryItem.Publications group) {
+      return processPublications(item, group, progress, requireOwnership);
+    }
+
+    if (item.outcome() instanceof RecoveryPublicationDiscoveryItem.Compared compared
+        && compared.source().hasSessionScope()
+        && !progress.publicationSessions.add(compared.source().executionRowKey())) {
+      if (compared.status() == RecoveryPublicationDiscoveryItem.Status.ABSENT) progress.absentSeen++;
+      else progress.presentSeen++;
+      progress.examined++;
+      progress.lastFlowId = item.candidate().flowId();
+      return false;
+    }
     boolean uncertain = false;
 
     switch (item.outcome().status()) {
@@ -224,9 +237,35 @@ public final class RecoveryPublicationExecutionDayService {
     }
 
     progress.examined++;
+    progress.publicationsExamined++;
     progress.lastFlowId = item.candidate().flowId();
 
     return uncertain;
+  }
+
+  private boolean processPublications(RecoveryPublicationDiscoveryItem item,
+      RecoveryPublicationDiscoveryItem.Publications group, Progress progress, Runnable requireOwnership)
+      throws IOException, DataClientException, DataServiceException {
+    for (var publication : item.publicationItems()) {
+      var source = ((RecoveryPublicationDiscoveryItem.Compared) publication.outcome()).source();
+      if (!progress.publicationSessions.add(source.executionRowKey())) continue;
+      requireOwnership.run();
+      var childProgress = new Progress(progress.checkpoint);
+      boolean uncertain = processItem(publication, childProgress, requireOwnership);
+      progress.sent += childProgress.sent;
+      progress.present += childProgress.present;
+      progress.uncertain += childProgress.uncertain;
+      progress.publicationsExamined += childProgress.publicationsExamined;
+      if (uncertain) {
+        progress.lastFlowId = item.candidate().flowId();
+        return true;
+      }
+    }
+    if (group.status() == RecoveryPublicationDiscoveryItem.Status.ABSENT) progress.absentSeen++;
+    else progress.presentSeen++;
+    progress.examined++;
+    progress.lastFlowId = item.candidate().flowId();
+    return false;
   }
 
   private static void validateExecution(
@@ -238,7 +277,7 @@ public final class RecoveryPublicationExecutionDayService {
 
     if (!item.jobId().equals(execution.jobId())
         || !item.day().equals(execution.day())
-        || !compared.source().equals(execution.source())) {
+        || !compared.source().samePublicationAs(execution.source())) {
 
       throw new IllegalStateException(
           "Execution result belongs to a different publication");
@@ -250,6 +289,8 @@ public final class RecoveryPublicationExecutionDayService {
     private final RecoveryPublicationDiscoveryCheckpoint checkpoint;
 
     private long examined;
+    private long publicationsExamined;
+    private final java.util.Set<String> publicationSessions = new java.util.HashSet<>();
     private long absentSeen;
     private long presentSeen;
     private long sent;
@@ -286,7 +327,7 @@ public final class RecoveryPublicationExecutionDayService {
           checkpoint.jobId(),
           checkpoint.day(),
           status,
-          examined,
+          publicationsExamined,
           sent,
           present,
           unresolved,

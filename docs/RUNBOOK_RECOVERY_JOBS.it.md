@@ -31,7 +31,7 @@ La risposta `202 Accepted` restituisce il `jobId`: indica che la richiesta è st
 
 La discovery restituisce i candidati esaminati (`candidateCount`), assenti (`absentCandidateCount`), presenti (`presentCandidateCount`) e non risolti (`unresolvedCandidateCount`). `pageCount` e `lastFlowId` permettono di monitorare l’avanzamento.
 
-I conteggi riguardano le pubblicazioni dei flussi per giornata, non il numero di pagamenti.
+I contatori riguardano i candidati PostgreSQL, cioè le revisioni di flusso della giornata. Un candidato può comprendere più pubblicazioni XML: viene conteggiato come assente se almeno una è assente, oppure come presente se tutte sono presenti.
 La presenza è verificata in `IUV_RENDICONTATI` per giornata di pagamento e identificativo di pubblicazione (`UNIQUE_ID`), con la corrispondenza di flusso, PSP ed ente.
 
 ## 3. Recuperare i dati
@@ -78,15 +78,20 @@ Le due API non richiedono body. I job negli stati `COMPLETED` o `FAILED` non rip
 
 Gli item si consultano in `fdrrecoveryitems`, cercando il `jobId` e la giornata (es. PartitionKey eq 'jobId_2026-10-08' and Status eq 'UNRESOLVED').
 
+`ABSENT`, `PRESENT_UNVERIFIED` e `UNRESOLVED` descrivono l’esito della discovery. 
+`PENDING`, `SENDING`, `SENT`, `SKIPPED_PRESENT` e `UNCERTAIN` descrivono gli item di esecuzione dell’invio.
+
 | Stato | Significato / azione |
 |---|---|
-| `ABSENT` | Nessun evento rilevato in ADX per la pubblicazione e la giornata; candidato al recupero. |
-| `PRESENT_UNVERIFIED` | Evento presente. Non c'è garanzia che sia completo di tutti i pagamenti, lo si da per assodato. |
+| `ABSENT` | Almeno una pubblicazione associata al candidato è assente in ADX per la giornata; vengono recuperate soltanto quelle assenti. |
+| `PRESENT_UNVERIFIED` |    Tutte le pubblicazioni selezionate risultano presenti. Il controllo non verifica la completezza di tutti i relativi pagamenti. |
 | `UNRESOLVED` | Sorgente non determinabile o non utilizzabile: nessun invio per l’item. Leggere `UnresolvedReason` e `DiagnosticDetails`. |
 | `PENDING` / `SENDING` | Invio da avviare / tentativo avviato. Se persiste, controllare log e stato del worker. |
 | `SENT` | Event Hub ha confermato l’invio; attendere e verificare l’ingestione ADX. |
 | `SKIPPED_PRESENT` | Al controllo prima dell’invio sono stati trovati eventi in ADX; invio saltato. |
 | `UNCERTAIN` | Invio dall’esito incerto, anche parziale. Confrontare i pagamenti in ADX prima di qualsiasi nuovo recupero. |
+
+Per gli item con più pubblicazioni XML, i dettagli delle sorgenti e dei rispettivi esiti sono salvati nei campi `PublicationsJson0`, `PublicationsJson1`, ecc.; `PublicationChunks` indica il numero di parti da leggere.
 
 ## Errori e analisi
 
@@ -95,7 +100,9 @@ Gli item si consultano in `fdrrecoveryitems`, cercando il `jobId` e la giornata 
 | `SIZE_LIMIT_EXCEEDED` | Nei dettagli verificare sorgente/blob, `Stage`, `LimitBytes` e `ObservedBytesAtLeast`. Valutare dimensione reale e memoria disponibile prima di alzare il limite. |
 | `CANDIDATE_LIMIT_EXCEEDED` | Il numero di blob FDR1 con lo stesso prefisso supera il limite configurato. Controllare `xmlContainer`, `xmlPrefix`, `xmlCandidateLimit` e `xmlObservedCandidatesAtLeast` nei dettagli dell’item. Nessuna sorgente viene selezionata dall’elenco incompleto. Se i candidati sono legittimi, valutare un aumento mirato di `RECOVERY_MAX_FDR1_CANDIDATES` e creare un nuovo dry-run sulla giornata interessata. |
 | Sorgente assente o identità incoerente (`NO_CANDIDATES`, `NO_MATCH`, differenze JSON) | Verificare disponibilità del blob, revisione, identificativo flusso, PSP e dominio rispetto a PostgreSQL. |
-| `AMBIGUOUS_MATCH`, `CONFLICTING_ORIGINS`, `ORIGIN_UNDETERMINED` | Controllare le sorgenti candidate, i metadati `elaborate`, `serviceIdentifier`, `sessionId` e la corrispondenza dei pagamenti. |
+| `CONFLICTING_SESSION` | XML originali compatibili con la stessa sessione hanno contenuti decompressi differenti. Analizzare i blob coinvolti: nessuna copia viene scelta arbitrariamente. |
+| `CONFLICTING_ORIGINS` | Risultano originali sia il JSON FDR3 sia gli XML compatibili. Verificare i metadati elaborate delle sorgenti. |
+| `ORIGIN_UNDETERMINED` | Non è stata individuata alcuna sorgente originale utilizzabile. Non viene effettuato fallback su copie con elaborate=false. |
 | `METADATA_UNRESOLVED` / `INCONSISTENT_REPORT` | Leggere il dettaglio: metadati mancanti/non validi, identità discordante o numero di pagamenti incoerente. Correggere la causa sulla sorgente. |
 | `UNCERTAIN` o `SENDING` persistente | Correlare item di esecuzione e log tramite `jobId`, giornata e `flowId`; controllare tentativo, batch/eventi confermati e pagamenti effettivamente presenti in ADX. |
 | Event Hub `server-busy` / `50002` / `102` | Throttling durante la pubblicazione: controllare capacità e metriche del namespace, traffico concorrente, retry ed esiti degli item. Non avviare job duplicati per accelerare; se serve sospendere, usare pause. Un invio incerto richiede l’analisi prevista per `UNCERTAIN`. |
@@ -114,6 +121,7 @@ La query di discovery deduplica le coppie `(flow_id, flow_date)` dei pagamenti d
 |---|---|---|---|
 | `RECOVERY_DISCOVERY_PAGE_SIZE` | 10 | 100 | 500 |
 | `RECOVERY_JOB_PAGE_SIZE` | 10 | 10 | 10 |
+| `RECOVERY_ADX_BATCH_SIZE` | 100 | 100 | 250 |
 
 `RECOVERY_DISCOVERY_PAGE_SIZE` indica il numero massimo di revisioni di flusso
 candidate estratte dal database storico per ogni pagina della discovery di una
@@ -123,4 +131,43 @@ quindi prosegue con la pagina successiva.
 `RECOVERY_JOB_PAGE_SIZE` indica il numero massimo di identificativi di job
 letti da Azure Table Storage quando la coda interna del dispatcher è vuota.
 
-La discovery ammette fino a 500 candidati per pagina PostgreSQL (default 100). I valori configurati sono 100 in UAT e 500 in PROD. ADX e le letture degli item rimangono suddivisi in batch da massimo 100; anche la pagina di esecuzione del recupero è limitata a 100. Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+La discovery ammette fino a 10.000 candidati per pagina PostgreSQL (default 100). Il batch ADX è configurato tramite `RECOVERY_ADX_BATCH_SIZE` (default 100, valori ammessi 1–10.000). 
+Le letture degli item e la pagina di esecuzione restano limitate a 100. 
+Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+
+`RECOVERY_ADX_BATCH_SIZE` limita le pubblicazioni confrontate in ogni richiesta ADX. 
+Le richieste restano sequenziali e non vengono accorpate tra pagine PostgreSQL: con 500 candidati e una pubblicazione
+per candidato, PROD esegue 2 query ADX da 250 durante la discovery. 
+
+## Selezione delle sorgenti e pubblicazioni XML multiple
+
+Per ogni revisione, il recupero cerca di individuare la pubblicazione originale tramite il flag elaborate.
+- Se il JSON FDR3 è verificato e ha elaborate=true, viene utilizzato, purché non risultino anche XML originali compatibili.
+- Se il JSON è assente o ha elaborate=false, vengono utilizzati gli XML compatibili con elaborate=true. Se sono più di uno con sessioni distinte, vengono verificati separatamente su ADX.
+- Se non viene individuata alcuna pubblicazione originale, il candidato resta UNRESOLVED e non viene inviato.
+- Se entrambe le sorgenti risultano originali, oppure le verifiche sono incomplete o non valide, il candidato resta UNRESOLVED.
+Dopo la selezione della sorgente, il recupero verifica se la sua sessione è già presente in ADX e invia soltanto le pubblicazioni risultate assenti.
+
+Le pubblicazioni XML senza pagamenti della giornata richiesta vengono escluse;
+se nessuna contiene pagamenti pertinenti, il candidato resta `XML_NO_PAYMENTS_FOR_DAY`.
+
+Per XML originali compatibili con la stessa sessione, la discovery confronta
+l'impronta SHA-256 dei byte XML esterni decompressi (l'intero envelope SOAP).
+Contenuti identici vengono trattati come copie della stessa pubblicazione: viene
+scelto un solo blob. Impronte differenti generano un `CONFLICTING_SESSION`. 
+Le sessioni differenti restano pubblicazioni distinte anche quando il contenuto è identico.
+L'impronta viene calcolata sui byte già letti durante l'ispezione, senza ulteriori
+download.
+
+Per i nuovi item, la chiave di esecuzione `EXECUTION_PUBLICATION_<hash>` identifica
+nome flusso, PSP, dominio e UUID della sessione, all'interno del job e della giornata.
+
+Creare un nuovo job per rivalutare gli `UNRESOLVED` di una discovery precedente:
+`resume` mantiene quanto già persistito.
+
+## Totale giornaliero dei candidati
+
+Con `RECOVERY_DISCOVERY_COUNT_ENABLED=true` il worker esegue un conteggio iniziale
+per ogni nuova giornata del job, prima delle pagine di discovery. Il valore è
+abilitato nei values Helm DEV/UAT/PROD di questo intervento; il default del codice,
+in assenza della variabile, è `false`.

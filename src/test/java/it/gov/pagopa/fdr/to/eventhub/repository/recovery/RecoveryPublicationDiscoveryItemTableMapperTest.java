@@ -32,6 +32,55 @@ class RecoveryPublicationDiscoveryItemTableMapperTest {
   private final RecoveryPublicationDiscoveryItemTableMapper mapper =
       new RecoveryPublicationDiscoveryItemTableMapper();
 
+  @Test
+  void shouldRoundTripSessionScopedJsonWithoutLosingItsExecutionIdentity() {
+    var single = comparedItem(RecoveryPublicationSource.SourceType.FDR3_JSON,
+        RecoveryPublicationDiscoveryItem.Status.ABSENT, 0);
+    var source = ((RecoveryPublicationDiscoveryItem.Compared) single.outcome()).source().scopedToSession();
+    var item = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, single.candidate(),
+        new RecoveryPublicationDiscoveryItem.Compared(source, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0));
+    var entity = mapper.toEntity(item);
+    assertEquals("4", entity.getProperties().get("SchemaVersion"));
+    assertEquals(item, mapper.toItem(entity));
+  }
+
+  @Test
+  void shouldRoundTripLargePublicationGroupsUsingBoundedStringProperties() {
+    var single = comparedItem(RecoveryPublicationSource.SourceType.FDR1_XML,
+        RecoveryPublicationDiscoveryItem.Status.ABSENT, 0);
+    var source = ((RecoveryPublicationDiscoveryItem.Compared) single.outcome()).source();
+    var large = new RecoveryBlobSnapshot("fdr1-flows", "large.xml.zip", "etag", 100,
+        Map.of("diagnostic", "a".repeat(2000)));
+    var publications = java.util.stream.IntStream.range(1, 21).mapToObj(i ->
+        new RecoveryPublicationDiscoveryItem.Compared(new RecoveryPublicationSource(single.candidate(),
+            large, source.sourceType(), new UUID(0, i).toString(), source.eventFlowDate(), true),
+            RecoveryPublicationDiscoveryItem.Status.ABSENT, 0)).toList();
+    var item = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, single.candidate(),
+        new RecoveryPublicationDiscoveryItem.Publications(publications));
+    var entity = mapper.toEntity(item);
+    org.junit.jupiter.api.Assertions.assertTrue((Long) entity.getProperties().get("PublicationChunks") > 1);
+    assertEquals(item, mapper.toItem(entity));
+  }
+
+  @Test
+  void shouldRoundTripMultipleSessionsWithMixedPresence() {
+    var single = comparedItem(RecoveryPublicationSource.SourceType.FDR1_XML,
+        RecoveryPublicationDiscoveryItem.Status.ABSENT, 0);
+    var first = ((RecoveryPublicationDiscoveryItem.Compared) single.outcome()).source().scopedToSession();
+    var second = new RecoveryPublicationSource(first.candidate(), first.blob(), first.sourceType(),
+        "22222222-2222-4222-8222-222222222222", first.eventFlowDate(), true);
+    var group = new RecoveryPublicationDiscoveryItem.Publications(java.util.List.of(
+        new RecoveryPublicationDiscoveryItem.Compared(first, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0),
+        new RecoveryPublicationDiscoveryItem.Compared(second,
+            RecoveryPublicationDiscoveryItem.Status.PRESENT_UNVERIFIED, 8)));
+    var item = new RecoveryPublicationDiscoveryItem(JOB_ID, DAY, single.candidate(), group);
+    var entity = mapper.toEntity(item);
+    assertEquals("4", entity.getProperties().get("SchemaVersion"));
+    assertEquals(RecoveryPublicationDiscoveryItem.Status.ABSENT, group.status());
+    assertEquals(item, mapper.toItem(entity));
+    assertEquals(2, mapper.toItem(entity).publicationItems().size());
+  }
+
   @ParameterizedTest
   @CsvSource({
       "FDR3_JSON,ABSENT,0",

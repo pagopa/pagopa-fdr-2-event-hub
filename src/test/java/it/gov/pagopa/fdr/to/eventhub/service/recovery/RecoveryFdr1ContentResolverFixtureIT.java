@@ -143,9 +143,6 @@ class RecoveryFdr1ContentResolverFixtureIT {
             new RecoveryFdr1BlobMetadataInspector(),
             xmlInspector));
 
-    var jsonReader = new RecoveryFdr3PaymentEventReader(
-        content, decompressor, paymentSelector);
-
     var xmlReader = new RecoveryFdr1PaymentEventReader(
         content, decompressor, payloadDecoder, paymentSelector);
 
@@ -157,34 +154,20 @@ class RecoveryFdr1ContentResolverFixtureIT {
         RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH,
         before.reason());
 
-    var contentResolver = new RecoveryFdr1ContentResolver(
-        jsonReader,
-        xmlReader,
-        sourceMapper,
-        new RecoveryPaymentContentMatcher());
-
-    var inspector = new RecoveryPublicationSourceInspector(
-        jsonVerifier,
-        xmlResolver,
-        contentResolver);
+    var inspector = new RecoveryPublicationSourceInspector(jsonVerifier, xmlResolver);
 
     var evidence = inspector.inspect(candidate);
 
-    var resolved = assertInstanceOf(
-        RecoveryFdr1SourceResolver.Resolved.class,
-        evidence.fdr1());
-
-    assertEquals(
-        originalBlob,
-        resolved.source().source().blob());
+    assertInstanceOf(RecoveryFdr1SourceResolver.Unresolved.class, evidence.fdr1());
 
     var selector = new RecoveryPublicationSourceSelector(sourceMapper);
 
     var selected = assertInstanceOf(
-        RecoveryPublicationSourceSelector.Selected.class,
+        RecoveryPublicationSourceSelector.SelectedPublications.class,
         selector.select(evidence));
 
-    var source = selected.source();
+    assertEquals(1, selected.sources().size());
+    var source = selected.sources().get(0);
 
     assertEquals(candidate, source.candidate());
     assertEquals(

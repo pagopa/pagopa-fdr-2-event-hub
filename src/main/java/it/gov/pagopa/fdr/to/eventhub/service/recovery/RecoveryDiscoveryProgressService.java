@@ -27,7 +27,20 @@ public final class RecoveryDiscoveryProgressService {
       long presentCandidateCount,
       long pageCount,
       long lastFlowId,
-      long unresolvedCandidateCount) {
+      long unresolvedCandidateCount,
+      Long totalCandidateCount) {
+
+    public DailyProgress(UUID jobId, LocalDate day, DiscoveryStatus status, long candidateCount,
+        long absentCandidateCount, long presentCandidateCount, long pageCount, long lastFlowId,
+        long unresolvedCandidateCount) {
+      this(jobId, day, status, candidateCount, absentCandidateCount, presentCandidateCount,
+          pageCount, lastFlowId, unresolvedCandidateCount, null);
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("remainingCandidateCount")
+    public Long remainingCandidateCount() {
+      return totalCandidateCount == null ? null : Math.max(0, totalCandidateCount - candidateCount);
+    }
 
     public DailyProgress(
         UUID jobId,
@@ -104,7 +117,8 @@ public final class RecoveryDiscoveryProgressService {
                       checkpoint.presentCandidateCount(),
                       checkpoint.pageCount(),
                       checkpoint.lastFlowId(),
-                      checkpoint.unresolvedCandidateCount());
+                      checkpoint.unresolvedCandidateCount(),
+                      checkpoint.totalCandidateCount());
                 });
   }
 
