@@ -38,6 +38,7 @@ import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 /** Azure Functions with Azure Http trigger. */
 public class HttpMassiveBlobRecoveryFunction {
 
+  public static final String FDR_SA_CONNECTION_STRING = "FDR_SA_CONNECTION_STRING";
   private final org.slf4j.Logger logger =
       LoggerFactory.getLogger(HttpMassiveBlobRecoveryFunction.class);
 
@@ -123,7 +124,7 @@ public class HttpMassiveBlobRecoveryFunction {
 
       if (fileName != null) {
         BlobFileData fileData =
-            CommonUtil.getBlobFile("FDR_SA_CONNECTION_STRING", container, fileName, logger);
+            CommonUtil.getBlobFile(FDR_SA_CONNECTION_STRING, container, fileName, logger);
         if (fileData == null) {
           return CommonUtil.notFound(
               request, String.format("File %s not found in container %s", fileName, container));
@@ -143,7 +144,7 @@ public class HttpMassiveBlobRecoveryFunction {
         LocalDate toDateTime = parseDate(toStr);
         filesToProcess =
             CommonUtil.getBlobFilesInDateRange(
-                "FDR_SA_CONNECTION_STRING",
+                FDR_SA_CONNECTION_STRING,
                 container,
                 blobFilterPrefix,
                 fromDateTime,
@@ -299,7 +300,7 @@ public class HttpMassiveBlobRecoveryFunction {
     try {
       BlobClient blobClient =
           CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING", container, fileName);
+              FDR_SA_CONNECTION_STRING, container, fileName);
 
       blobTagService.removeBlobProcessingTags(blobClient, fdrType);
 
