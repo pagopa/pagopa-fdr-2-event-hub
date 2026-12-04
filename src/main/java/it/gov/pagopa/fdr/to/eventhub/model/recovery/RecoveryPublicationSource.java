@@ -33,12 +33,24 @@ public record RecoveryPublicationSource(
         && candidate.pspDomainId().equals(other.candidate.pspDomainId())
         && candidate.orgDomainId().equals(other.candidate.orgDomainId())
         && sessionId.equalsIgnoreCase(other.sessionId)
-        && candidate.flowDate().equals(other.candidate.flowDate());
+        && (candidate.flowDate().equals(other.candidate.flowDate())
+            || sameVerifiedXmlSnapshot(other));
     if (!sameIdentity) return false;
     // A session identifies one publication even when encountered as JSON and XML.
     // Once persisted, its execution snapshot must be reused, never published twice.
     return sourceType != other.sourceType
         || (eventFlowDate.equals(other.eventFlowDate) && blob.equals(other.blob));
+  }
+
+  private boolean sameVerifiedXmlSnapshot(RecoveryPublicationSource other) {
+    // One original XML can match multiple PostgreSQL revisions at second precision.
+    // Its durable execution must remain reusable after the in-memory session set is lost.
+    return sourceType == SourceType.FDR1_XML
+        && other.sourceType == SourceType.FDR1_XML
+        && candidate.flowDate().truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            .equals(other.candidate.flowDate().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))
+        && eventFlowDate.equals(other.eventFlowDate)
+        && blob.equals(other.blob);
   }
 
   public String executionRowKey() {

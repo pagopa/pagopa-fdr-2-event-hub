@@ -1,6 +1,7 @@
 package it.gov.pagopa.fdr.to.eventhub.service.recovery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -151,6 +152,18 @@ class RecoveryDryRunDayWorkerTest {
 
   private RecoveryDryRunDayWorker.Outcome run() throws Exception {
     return worker.runOneDay(JOB_ID);
+  }
+
+  @Test
+  void shouldKeepJobRunnableAndReleaseLeaseAfterCooperativeYield() throws Exception {
+    var yielded = mock(RecoveryWorkSlice.Yield.class);
+    when(discovery.discover(eq(JOB_ID), any(LocalDate.class), eq(lease))).thenThrow(yielded);
+    assertEquals(RecoveryDryRunDayWorker.Outcome.YIELDED, worker.runOneDay(JOB_ID));
+    assertEquals(RecoveryJobStatus.RUNNING, stored.get().job().status());
+    assertEquals(DAY, stored.get().job().nextDate());
+    assertEquals(NOW, stored.get().job().updatedAt());
+    verify(lease).close();
+    assertFalse(RecoveryWorkSlice.exhausted());
   }
 
   @Test

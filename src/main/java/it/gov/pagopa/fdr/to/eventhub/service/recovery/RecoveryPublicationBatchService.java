@@ -94,6 +94,8 @@ public final class RecoveryPublicationBatchService {
     List<RecoveryPublicationSource> sources = new ArrayList<>();
 
     for (var candidate : batch) {
+      if (!selections.isEmpty() && RecoveryWorkSlice.exhausted()) break;
+      RecoveryWorkSlice.requireTimeRemaining();
       var evidence = sourceInspector.inspect(candidate);
       var selection = sourceSelector.select(evidence);
 
@@ -110,6 +112,7 @@ public final class RecoveryPublicationBatchService {
 
     List<RecoveryPublicationPresenceIndex.Comparison> comparisons = new ArrayList<>();
     for (int start = 0; start < sources.size(); start += batchSize) {
+      RecoveryWorkSlice.requireTimeRemaining();
       int end = Math.min(start + batchSize, sources.size());
       comparisons.addAll(presenceService.compare(paymentDay, List.copyOf(sources.subList(start, end))));
     }
@@ -129,6 +132,7 @@ public final class RecoveryPublicationBatchService {
         || xmlReader == null) return selection;
     var relevant = new ArrayList<RecoveryPublicationSource>();
     for (var source : group.sources()) {
+      RecoveryWorkSlice.requireTimeRemaining();
       try (var events = xmlReader.read(paymentDay, source)) {
         if (events.findFirst().isPresent()) relevant.add(source);
       }

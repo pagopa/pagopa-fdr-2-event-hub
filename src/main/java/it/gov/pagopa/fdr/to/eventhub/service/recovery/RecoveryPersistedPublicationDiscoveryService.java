@@ -74,6 +74,7 @@ public final class RecoveryPersistedPublicationDiscoveryService {
         return stored.checkpoint();
       }
 
+      RecoveryWorkSlice.yieldIfExhausted();
       var current = stored.checkpoint();
 
       var page =
@@ -205,12 +206,14 @@ public final class RecoveryPersistedPublicationDiscoveryService {
       List<RecoveryFlowCandidate> page,
       List<RecoveryPublicationDiscoveryItem> saved) {
 
-    if (saved.size() != page.size()) {
+    if (saved.isEmpty()
+        || saved.size() > page.size()
+        || (saved.size() != page.size() && !RecoveryWorkSlice.exhausted())) {
       throw new IllegalStateException(
           "Saved page size differs from the PostgreSQL page");
     }
 
-    for (int index = 0; index < page.size(); index++) {
+    for (int index = 0; index < saved.size(); index++) {
       if (!page.get(index).equals(saved.get(index).candidate())) {
         throw new IllegalStateException(
             "Saved page does not match PostgreSQL candidate order");

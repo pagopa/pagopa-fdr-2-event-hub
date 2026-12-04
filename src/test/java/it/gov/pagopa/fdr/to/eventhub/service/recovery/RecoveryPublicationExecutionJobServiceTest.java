@@ -240,7 +240,7 @@ class RecoveryPublicationExecutionJobServiceTest {
   }
 
   @Test
-  void shouldUseLiveJobStateInExecutionPausePredicate()
+  void shouldUseBoundedCachedJobStateInExecutionPausePredicate()
       throws Exception {
 
     stubJob(job(RecoveryJobStatus.RUNNING, false));
@@ -257,7 +257,8 @@ class RecoveryPublicationExecutionJobServiceTest {
 
           current.set(job(RecoveryJobStatus.PAUSING, false));
 
-          assertEquals(false, shouldContinue.getAsBoolean());
+              // A second item in the same second reuses the bounded pause check.
+              assertEquals(true, shouldContinue.getAsBoolean());
 
           return result;
         });

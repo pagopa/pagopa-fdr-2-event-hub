@@ -23,6 +23,7 @@ public final class RecoveryDryRunDayWorker {
 
   public enum Outcome {
     LEASE_BUSY,
+    YIELDED,
     NOT_RUN,
     STATE_CHANGED,
     DAY_COMPLETED,
@@ -129,8 +130,14 @@ public final class RecoveryDryRunDayWorker {
       return Outcome.LEASE_BUSY;
     }
 
-    try (var lease = acquired.orElseThrow()) {
-      return runWithLease(jobId, lease);
+    try (var lease = acquired.orElseThrow();
+        var slice = RecoveryWorkSlice.open()) {
+      try {
+        return runWithLease(jobId, lease);
+      } catch (RecoveryWorkSlice.Yield yielded) {
+        states.touchRunning(jobId, lease::requireHeld);
+        return Outcome.YIELDED;
+      }
     }
   }
 
