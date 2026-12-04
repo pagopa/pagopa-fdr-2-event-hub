@@ -13,7 +13,7 @@ import java.util.Objects;
 
 public final class RecoveryPublicationBatchService {
 
-  public sealed interface Result permits Compared, Unresolved {
+  public sealed interface Result permits Compared, Unresolved, ComparedPublications {
     RecoveryFlowCandidate candidate();
   }
 
@@ -25,6 +25,12 @@ public final class RecoveryPublicationBatchService {
     public RecoveryFlowCandidate candidate() {
       return comparison.source().candidate();
     }
+  }
+
+  public record ComparedPublications(
+      RecoveryFlowCandidate candidate,
+      List<RecoveryPublicationPresenceIndex.Comparison> comparisons) implements Result {
+    public ComparedPublications { comparisons = List.copyOf(comparisons); }
   }
 
   public record Unresolved(
@@ -40,12 +46,27 @@ public final class RecoveryPublicationBatchService {
   private final RecoveryPublicationSourceInspector sourceInspector;
   private final RecoveryPublicationSourceSelector sourceSelector;
   private final RecoveryPublicationPresenceService presenceService;
+  private final RecoveryFdr1PaymentEventReader xmlReader;
+  private final int batchSize;
 
   public RecoveryPublicationBatchService(
       RecoveryPublicationSourceInspector sourceInspector,
       RecoveryPublicationSourceSelector sourceSelector,
       RecoveryPublicationPresenceService presenceService) {
+    this(sourceInspector, sourceSelector, presenceService, null);
+  }
 
+  public RecoveryPublicationBatchService(RecoveryPublicationSourceInspector sourceInspector,
+      RecoveryPublicationSourceSelector sourceSelector, RecoveryPublicationPresenceService presenceService,
+      RecoveryFdr1PaymentEventReader xmlReader) {
+    this(sourceInspector, sourceSelector, presenceService, xmlReader, RecoveryAdxPublicationQuery.MAX_PUBLICATIONS);
+  }
+
+  public RecoveryPublicationBatchService(RecoveryPublicationSourceInspector sourceInspector,
+      RecoveryPublicationSourceSelector sourceSelector, RecoveryPublicationPresenceService presenceService,
+      RecoveryFdr1PaymentEventReader xmlReader, int batchSize) {
+    this.batchSize = RecoveryAdxPublicationQuery.validateBatchSize(batchSize);
+    this.xmlReader = xmlReader;
     this.sourceInspector = Objects.requireNonNull(sourceInspector);
     this.sourceSelector = Objects.requireNonNull(sourceSelector);
     this.presenceService = Objects.requireNonNull(presenceService);
@@ -60,7 +81,7 @@ public final class RecoveryPublicationBatchService {
     Objects.requireNonNull(candidates, "candidates is required");
 
     if (candidates.size()
-        > RecoveryAdxPublicationQuery.MAX_PUBLICATIONS) {
+        > batchSize) {
       throw new IllegalArgumentException(
           "Candidate batch exceeds the supported size");
     }
@@ -76,18 +97,22 @@ public final class RecoveryPublicationBatchService {
       var evidence = sourceInspector.inspect(candidate);
       var selection = sourceSelector.select(evidence);
 
+      selection = selectForDay(paymentDay, selection, evidence);
       selections.add(selection);
 
       if (selection
           instanceof RecoveryPublicationSourceSelector.Selected selected) {
         sources.add(selected.source());
+      } else if (selection instanceof RecoveryPublicationSourceSelector.SelectedPublications group) {
+        sources.addAll(group.sources());
       }
     }
 
-    List<RecoveryPublicationPresenceIndex.Comparison> comparisons =
-        sources.isEmpty()
-            ? List.of()
-            : presenceService.compare(paymentDay, List.copyOf(sources));
+    List<RecoveryPublicationPresenceIndex.Comparison> comparisons = new ArrayList<>();
+    for (int start = 0; start < sources.size(); start += batchSize) {
+      int end = Math.min(start + batchSize, sources.size());
+      comparisons.addAll(presenceService.compare(paymentDay, List.copyOf(sources.subList(start, end))));
+    }
 
     if (comparisons.size() != sources.size()) {
       throw new IllegalStateException(
@@ -95,6 +120,23 @@ public final class RecoveryPublicationBatchService {
     }
 
     return merge(paymentDay, selections, comparisons);
+  }
+
+  private RecoveryPublicationSourceSelector.Selection selectForDay(LocalDate paymentDay,
+      RecoveryPublicationSourceSelector.Selection selection,
+      RecoveryPublicationSourceInspector.Inspection evidence) throws IOException {
+    if (!(selection instanceof RecoveryPublicationSourceSelector.SelectedPublications group)
+        || xmlReader == null) return selection;
+    var relevant = new ArrayList<RecoveryPublicationSource>();
+    for (var source : group.sources()) {
+      try (var events = xmlReader.read(paymentDay, source)) {
+        if (events.findFirst().isPresent()) relevant.add(source);
+      }
+    }
+    return relevant.isEmpty()
+        ? new RecoveryPublicationSourceSelector.Unresolved(
+            RecoveryPublicationSourceSelector.UnresolvedReason.XML_NO_PAYMENTS_FOR_DAY, evidence)
+        : new RecoveryPublicationSourceSelector.SelectedPublications(relevant, evidence);
   }
 
   private static List<Result> merge(
@@ -109,15 +151,13 @@ public final class RecoveryPublicationBatchService {
       if (selection
           instanceof RecoveryPublicationSourceSelector.Selected selected) {
 
-        var comparison = iterator.next();
-
-        if (!paymentDay.equals(comparison.paymentDay())
-            || !selected.source().equals(comparison.source())) {
-          throw new IllegalStateException(
-              "Presence comparison does not match the requested source");
+        results.add(new Compared(nextComparison(paymentDay, selected.source(), iterator)));
+      } else if (selection instanceof RecoveryPublicationSourceSelector.SelectedPublications group) {
+        var values = new ArrayList<RecoveryPublicationPresenceIndex.Comparison>();
+        for (var source : group.sources()) {
+          values.add(nextComparison(paymentDay, source, iterator));
         }
-
-        results.add(new Compared(comparison));
+        results.add(new ComparedPublications(group.evidence().candidate(), values));
       } else {
         results.add(
             new Unresolved(
@@ -127,4 +167,15 @@ public final class RecoveryPublicationBatchService {
 
     return List.copyOf(results);
   }
+
+  private static RecoveryPublicationPresenceIndex.Comparison nextComparison(LocalDate day,
+      RecoveryPublicationSource source,
+      java.util.Iterator<RecoveryPublicationPresenceIndex.Comparison> iterator) {
+    var comparison = iterator.next();
+    if (!day.equals(comparison.paymentDay()) || !source.equals(comparison.source())) {
+      throw new IllegalStateException("Presence comparison does not match the requested source");
+    }
+    return comparison;
+  }
+
 }

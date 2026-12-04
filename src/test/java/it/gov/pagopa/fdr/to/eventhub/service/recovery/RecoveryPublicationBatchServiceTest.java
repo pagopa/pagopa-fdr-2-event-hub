@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -24,6 +27,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class RecoveryPublicationBatchServiceTest {
@@ -46,6 +51,101 @@ class RecoveryPublicationBatchServiceTest {
   private final RecoveryFlowCandidate first = candidate(1L);
   private final RecoveryFlowCandidate second = candidate(2L);
   private final RecoveryFlowCandidate third = candidate(3L);
+
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldCompareAllCandidatesInOneConfiguredLargeAdxBatch(int size) throws Exception {
+    var candidates = java.util.stream.LongStream.rangeClosed(1, size).mapToObj(
+        RecoveryPublicationBatchServiceTest::candidate).toList();
+    when(sourceInspector.inspect(any())).thenAnswer(invocation -> evidence(invocation.getArgument(0)));
+    when(sourceSelector.select(any())).thenAnswer(invocation -> {
+      RecoveryPublicationSourceInspector.Inspection inspection = invocation.getArgument(0);
+      var candidate = inspection.candidate();
+      var source = new RecoveryPublicationSource(candidate,
+          new RecoveryBlobSnapshot("fdr3-flows", candidate.blobName(), "etag", 100, Map.of()),
+          RecoveryPublicationSource.SourceType.FDR3_JSON, new UUID(0, candidate.flowId()).toString(),
+          Instant.parse("2026-10-05T10:31:35Z"));
+      return new RecoveryPublicationSourceSelector.Selected(source, inspection);
+    });
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> sources = invocation.getArgument(1);
+      assertEquals(size, sources.size());
+      return sources.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var configured = new RecoveryPublicationBatchService(sourceInspector, sourceSelector, presenceService, null, size);
+    var result = configured.compare(DAY, candidates);
+    assertEquals(candidates, result.stream().map(RecoveryPublicationBatchService.Result::candidate).toList());
+    verify(presenceService).compare(eq(DAY), any());
+  }
+
+  @Test
+  void shouldSplitExpandedXmlPublicationsAtConfigured250() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var sources = java.util.stream.IntStream.rangeClosed(1, 501)
+        .mapToObj(i -> new RecoveryPublicationSource(first,
+            new RecoveryBlobSnapshot("fdr1-flows", "session-" + i, "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR1_XML, new UUID(0, i).toString(),
+            template.eventFlowDate(), true)).toList();
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(sources, evidence));
+    var sizes = new java.util.ArrayList<Integer>();
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> batch = invocation.getArgument(1);
+      sizes.add(batch.size());
+      return batch.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var configured = new RecoveryPublicationBatchService(sourceInspector, sourceSelector, presenceService, null, 250);
+    var results = configured.compare(DAY, List.of(first));
+    var group = assertInstanceOf(RecoveryPublicationBatchService.ComparedPublications.class, results.get(0));
+    assertEquals(501, group.comparisons().size());
+    assertEquals(List.of(250, 250, 1), sizes);
+  }
+
+  @Test
+  void shouldExcludeXmlPublicationsWithoutPaymentsForTheRequestedDay() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var xml = new RecoveryPublicationSource(first,
+        new RecoveryBlobSnapshot("fdr1-flows", "session.xml.zip", "etag", 100, Map.of()),
+        RecoveryPublicationSource.SourceType.FDR1_XML, template.sessionId(), template.eventFlowDate(), true);
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(List.of(xml), evidence));
+    var xmlReader = mock(RecoveryFdr1PaymentEventReader.class);
+    when(xmlReader.read(DAY, xml)).thenReturn(java.util.stream.Stream.empty());
+    var dailyService = new RecoveryPublicationBatchService(sourceInspector, sourceSelector,
+        presenceService, xmlReader);
+    var result = dailyService.compare(DAY, List.of(first));
+    var unresolved = assertInstanceOf(RecoveryPublicationBatchService.Unresolved.class, result.get(0));
+    assertEquals(RecoveryPublicationSourceSelector.UnresolvedReason.XML_NO_PAYMENTS_FOR_DAY,
+        unresolved.issue().reason());
+    verifyNoInteractions(presenceService);
+  }
+
+  @Test
+  void shouldSplitExpandedXmlPublicationsIntoAdxBatchesOfAtMost100() throws Exception {
+    var evidence = evidence(first);
+    var template = stubSelected(first);
+    var sources = java.util.stream.IntStream.range(1, 202)
+        .mapToObj(i -> new RecoveryPublicationSource(first,
+            new RecoveryBlobSnapshot("fdr1-flows", "session-" + i, "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR1_XML, new UUID(0, i).toString(),
+            template.eventFlowDate(), true)).toList();
+    when(sourceSelector.select(evidence)).thenReturn(
+        new RecoveryPublicationSourceSelector.SelectedPublications(sources, evidence));
+    when(presenceService.compare(eq(DAY), any())).thenAnswer(invocation -> {
+      List<RecoveryPublicationSource> batch = invocation.getArgument(1);
+      org.junit.jupiter.api.Assertions.assertTrue(batch.size() <= 100);
+      return batch.stream().map(source -> comparison(source,
+          RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)).toList();
+    });
+    var result = service.compare(DAY, List.of(first));
+    var group = assertInstanceOf(RecoveryPublicationBatchService.ComparedPublications.class, result.get(0));
+    assertEquals(201, group.comparisons().size());
+    verify(presenceService, times(3)).compare(eq(DAY), any());
+  }
 
   @Test
   void shouldPreserveOrderAndCompareOnlySelectedSources()

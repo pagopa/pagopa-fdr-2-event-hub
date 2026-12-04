@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.LongStream;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.Test;
 
 class RecoveryAdxPublicationQueryTest {
@@ -21,6 +23,41 @@ class RecoveryAdxPublicationQueryTest {
 
   private static final UUID SECOND =
       UUID.fromString("24fea4e9-c5d3-4d21-b74b-d51be0774d11");
+
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldBindEveryPublicationInLargeBatch(int size) throws Exception {
+    var publications = ids(size);
+    var query = new RecoveryAdxPublicationQuery(DAY, publications, size);
+    var values = new com.fasterxml.jackson.databind.ObjectMapper()
+        .readTree(query.parameters().get("recoveryPublicationIds"));
+    assertEquals(size, values.size());
+    assertEquals(publications.get(0).toString(), values.get(0).asText());
+    assertEquals(publications.get(size - 1).toString(), values.get(size - 1).asText());
+    assertTrue(query.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldRejectBatchConfigurationAbove10000() {
+    var publications = List.of(FIRST);
+    assertThrows(IllegalArgumentException.class,
+        () -> new RecoveryAdxPublicationQuery(DAY, publications, 10001));
+  }
+
+  @Test
+  void shouldAcceptConfigured250SessionQueryAndKeepResultGuard() {
+    var publications = ids(250);
+    var query = new RecoveryAdxPublicationQuery(DAY, publications, 250);
+    assertTrue(query.parameters().get("recoveryPublicationIds").contains(publications.get(249).toString()));
+    assertTrue(query.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldRejectIdsAboveConfiguredLimit() {
+    var publications = ids(251);
+    assertThrows(IllegalArgumentException.class,
+        () -> new RecoveryAdxPublicationQuery(DAY, publications, 250));
+  }
 
   @Test
   void shouldBuildDayAndPublicationParameters() {
@@ -55,12 +92,24 @@ class RecoveryAdxPublicationQueryTest {
         first.text().contains(
             "DATA_ESITO_SINGOLO_PAGAMENTO == recoveryDay"));
 
-    assertTrue(
-        first.text().indexOf("where tostring(UNIQUE_ID)")
-            < first.text().indexOf("summarize"));
+    assertTrue(first.text().contains("| where UNIQUE_ID in (requestedIds)"));
+    assertTrue(first.text().indexOf("| where UNIQUE_ID in (requestedIds)")
+        < first.text().indexOf("summarize"));
+    assertTrue(first.text().contains("PublicationId = UNIQUE_ID"));
+    assertFalse(first.text().contains("tostring("));
+    assertFalse(first.text().contains("tolower("));
+    assertFalse(first.text().contains("in~"));
 
     assertTrue(first.text().contains("PublicationId"));
     assertTrue(first.text().contains("| take 10001"));
+  }
+
+  @Test
+  void shouldBindCanonicalLowercaseUuidEvenWhenInputUsesUppercase() {
+    var uppercase = UUID.fromString("6FD3E2EB-1D1D-4068-BA74-FA9866141524");
+    var query = new RecoveryAdxPublicationQuery(DAY, List.of(uppercase));
+    assertEquals("[\"6fd3e2eb-1d1d-4068-ba74-fa9866141524\"]",
+        query.parameters().get("recoveryPublicationIds"));
   }
 
   @Test

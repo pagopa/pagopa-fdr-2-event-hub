@@ -30,12 +30,18 @@ public final class RecoveryAdxRepository {
   private final Client client;
   private final String database;
   private final long queryTimeoutMillis;
+  private final int publicationBatchSize;
 
   public RecoveryAdxRepository(
       Client client,
       String database,
       int queryTimeoutSeconds) {
 
+    this(client, database, queryTimeoutSeconds, RecoveryAdxPublicationQuery.MAX_PUBLICATIONS);
+  }
+
+  public RecoveryAdxRepository(Client client, String database, int queryTimeoutSeconds, int publicationBatchSize) {
+    this.publicationBatchSize = RecoveryAdxPublicationQuery.validateBatchSize(publicationBatchSize);
     this.client = Objects.requireNonNull(client, "client is required");
 
     if (database == null || database.isBlank()) {
@@ -117,7 +123,7 @@ public final class RecoveryAdxRepository {
   public List<RecoveryAdxPublicationPresence> findPublicationsByDay(LocalDate day, Collection<UUID> publicationIds)
           throws DataClientException, DataServiceException {
 
-      var query = new RecoveryAdxPublicationQuery(day, publicationIds);
+      var query = new RecoveryAdxPublicationQuery(day, publicationIds, publicationBatchSize);
       Set<UUID> requestedIds = Set.copyOf(publicationIds);
 
       var table = executePublicationQuery(query);

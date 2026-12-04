@@ -64,6 +64,41 @@ class RecoveryAdxPublicationRepositoryTest {
   private final RecoveryAdxRepository repository =
       new RecoveryAdxRepository(client, DATABASE, 60);
 
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldSendLargeConfiguredBatchWithoutTruncatingIds(int size) throws Exception {
+    var configured = new RecoveryAdxRepository(client, DATABASE, 60, size);
+    var ids = java.util.stream.LongStream.rangeClosed(1, size).mapToObj(i -> new UUID(0, i)).toList();
+    stubRows("[]");
+    assertTrue(configured.findPublicationsByDay(DAY, ids).isEmpty());
+    var properties = ArgumentCaptor.forClass(ClientRequestProperties.class);
+    var query = new RecoveryAdxPublicationQuery(DAY, ids, size);
+    verify(client).executeQuery(eq(DATABASE), eq(query.text()), properties.capture());
+    assertEquals(query.parameters().get("recoveryPublicationIds"),
+        properties.getValue().getParameter("recoveryPublicationIds"));
+  }
+
+  @Test
+  void shouldSendConfigured250SessionQuery() throws Exception {
+    var configured = new RecoveryAdxRepository(client, DATABASE, 60, 250);
+    var ids = java.util.stream.LongStream.rangeClosed(1, 250).mapToObj(i -> new UUID(0, i)).toList();
+    stubRows("[]");
+    assertTrue(configured.findPublicationsByDay(DAY, ids).isEmpty());
+    var query = new RecoveryAdxPublicationQuery(DAY, ids, 250);
+    var properties = ArgumentCaptor.forClass(ClientRequestProperties.class);
+    verify(client).executeQuery(eq(DATABASE), eq(query.text()), properties.capture());
+    assertEquals(query.parameters().get("recoveryPublicationIds"),
+        properties.getValue().getParameter("recoveryPublicationIds"));
+  }
+
+  @Test
+  void shouldRejectAboveConfigured250BeforeNetworkCall() {
+    var configured = new RecoveryAdxRepository(client, DATABASE, 60, 250);
+    var ids = java.util.stream.LongStream.rangeClosed(1, 251).mapToObj(i -> new UUID(0, i)).toList();
+    assertThrows(IllegalArgumentException.class, () -> configured.findPublicationsByDay(DAY, ids));
+    verifyNoInteractions(client);
+  }
+
   @Test
   void shouldReadPublicationAndBindParameters() throws Exception {
     stubRows("[" + row(PUBLICATION_ID.toString(), "4") + "]");

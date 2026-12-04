@@ -91,32 +91,12 @@ public final class RecoveryPublicationComponentsFactory {
 
     var paymentSelector = new RecoveryPaymentEventSelector();
 
-    var contentResolver =
-        new RecoveryFdr1ContentResolver(
-            new RecoveryFdr3PaymentEventReader(
-                new RecoveryBlobContentRepository(
-                    jsonContainer,
-                    FDR3_CONTAINER_NAME,
-                    configuration.maxCompressedBytes()),
-                decompressor,
-                paymentSelector),
-            new RecoveryFdr1PaymentEventReader(
-                new RecoveryBlobContentRepository(
-                    xmlContainer,
-                    FDR1_CONTAINER_NAME,
-                    configuration.maxCompressedBytes()),
-                decompressor,
-                new RecoveryFdr1PayloadDecoder(
-                    configuration.maxInnerXmlBytes()),
-                paymentSelector),
-            new RecoveryPublicationSourceMapper(dateNormalizer),
-            new RecoveryPaymentContentMatcher());
+    var xmlReader = new RecoveryFdr1PaymentEventReader(
+        new RecoveryBlobContentRepository(xmlContainer, FDR1_CONTAINER_NAME,
+            configuration.maxCompressedBytes()), decompressor,
+        new RecoveryFdr1PayloadDecoder(configuration.maxInnerXmlBytes()), paymentSelector);
 
-    var sourceInspector =
-        new RecoveryPublicationSourceInspector(
-            fdr3Verifier,
-            fdr1Resolver,
-            contentResolver);
+    var sourceInspector = new RecoveryPublicationSourceInspector(fdr3Verifier, fdr1Resolver);
 
     var selector =
         new RecoveryPublicationSourceSelector(
@@ -126,7 +106,8 @@ public final class RecoveryPublicationComponentsFactory {
         new RecoveryPublicationBatchService(
             sourceInspector,
             selector,
-            new RecoveryPublicationPresenceService(adx));
+            new RecoveryPublicationPresenceService(adx, configuration.adxBatchSize()), xmlReader,
+            configuration.adxBatchSize());
 
     var items =
         new RecoveryPublicationDiscoveryItemRepository(
@@ -142,14 +123,15 @@ public final class RecoveryPublicationComponentsFactory {
         new RecoveryPublicationPageService(
             items,
             batchService,
-            new RecoveryPublicationDiscoveryItemFactory());
+            new RecoveryPublicationDiscoveryItemFactory(), configuration.adxBatchSize());
 
     var persisted =
         new RecoveryPersistedPublicationDiscoveryService(
             flows,
             pageService,
             checkpoints,
-            pageSize);
+            pageSize,
+            configuration.countCandidates());
 
     var jobs = new RecoveryJobRepository(tables.jobs(), RecoveryJobTableMapper.forPublicationDiscovery());
 

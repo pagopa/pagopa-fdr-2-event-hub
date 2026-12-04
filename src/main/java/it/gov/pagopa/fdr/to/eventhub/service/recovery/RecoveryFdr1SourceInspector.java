@@ -4,6 +4,9 @@ import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryBlobSnapshot;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryFlowCandidate;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryBlobContentRepository;
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Objects;
 
 public final class RecoveryFdr1SourceInspector {
@@ -13,7 +16,17 @@ public final class RecoveryFdr1SourceInspector {
       RecoveryBlobSnapshot blob,
       RecoveryFdr1EnvelopeReader.RequestIdentity envelope,
       RecoveryFdr1ReportReader.ReportIdentity report,
-      RecoveryFdr1IdentityMatcher.Comparison comparison) {
+      RecoveryFdr1IdentityMatcher.Comparison comparison,
+      String decompressedXmlSha256) {
+
+    // Preserve callers that construct evidence without a content fingerprint.
+    // Missing fingerprints never authorize deduplication of a repeated session.
+    public Inspection(RecoveryFlowCandidate candidate, RecoveryBlobSnapshot blob,
+        RecoveryFdr1EnvelopeReader.RequestIdentity envelope,
+        RecoveryFdr1ReportReader.ReportIdentity report,
+        RecoveryFdr1IdentityMatcher.Comparison comparison) {
+      this(candidate, blob, envelope, report, comparison, null);
+    }
   }
 
   private final RecoveryBlobContentRepository contentRepository;
@@ -68,6 +81,14 @@ public final class RecoveryFdr1SourceInspector {
     var comparison = identityMatcher.compare(candidate, envelope);
 
     return new Inspection(
-        candidate, blob, envelope, report, comparison);
+        candidate, blob, envelope, report, comparison, sha256(outerXml));
+  }
+
+  private static String sha256(byte[] xml) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(xml));
+    } catch (NoSuchAlgorithmException failure) {
+      throw new IllegalStateException("SHA-256 is required", failure);
+    }
   }
 }

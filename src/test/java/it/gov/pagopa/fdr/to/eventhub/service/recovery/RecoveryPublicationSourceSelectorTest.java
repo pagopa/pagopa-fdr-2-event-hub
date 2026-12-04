@@ -2,7 +2,6 @@ package it.gov.pagopa.fdr.to.eventhub.service.recovery;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryBlobSnapshot;
@@ -39,6 +38,32 @@ class RecoveryPublicationSourceSelectorTest {
           "org-1",
           LocalDateTime.parse("2026-10-29T16:39:37"));
 
+  @Test
+  void shouldSelectEveryCompatibleXmlSessionWhenJsonIsMissing() {
+    var first = xml(true).source();
+    var second = new RecoveryFdr1SourceVerifier.Inspected(first.source(),
+        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, true));
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, second));
+    var evidence = evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml);
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selector.select(evidence));
+    assertEquals(2, selected.sources().size());
+    assertEquals(Set.of(JSON_SESSION, XML_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+    org.junit.jupiter.api.Assertions.assertTrue(selected.sources().stream()
+        .allMatch(RecoveryPublicationSource::sessionScoped));
+  }
+
+  @Test
+  void shouldRejectRepeatedSessionWithoutContentFingerprint() {
+    var first = xml(true).source();
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, List.of(first, first));
+    assertUnresolved(selector.select(evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml)),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
   @ParameterizedTest
   @CsvSource({
       "true,false,FDR3_JSON",
@@ -54,39 +79,32 @@ class RecoveryPublicationSourceSelectorTest {
 
     var result = selector.select(evidence);
 
-    var selected =
-        assertInstanceOf(
-            RecoveryPublicationSourceSelector.Selected.class,
-            result);
+    var source = result instanceof RecoveryPublicationSourceSelector.Selected selected
+        ? selected.source()
+        : assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class, result)
+            .sources().get(0);
 
-    assertEquals(expectedType, selected.source().sourceType());
+    assertEquals(expectedType, source.sourceType());
 
     String expectedSession =
         expectedType == RecoveryPublicationSource.SourceType.FDR3_JSON
             ? JSON_SESSION : XML_SESSION;
 
-    assertEquals(expectedSession, selected.source().sessionId());
-    assertSame(evidence, selected.evidence());
+    assertEquals(expectedSession, source.sessionId());
   }
 
   @Test
   void shouldRejectConflictingOrigins() {
     var evidence = evidence(json(true), xml(true));
-
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .CONFLICTING_ORIGINS);
+    assertUnresolved(selector.select(evidence),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_ORIGINS);
   }
 
   @Test
-  void shouldKeepBothFalseUnresolved() {
+  void shouldRejectUndeterminedOrigin() {
     var evidence = evidence(json(false), xml(false));
-
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .ORIGIN_UNDETERMINED);
+    assertUnresolved(selector.select(evidence),
+        RecoveryPublicationSourceSelector.UnresolvedReason.ORIGIN_UNDETERMINED);
   }
 
   @Test
@@ -98,14 +116,12 @@ class RecoveryPublicationSourceSelectorTest {
 
     var selected =
         assertInstanceOf(
-            RecoveryPublicationSourceSelector.Selected.class,
+            RecoveryPublicationSourceSelector.SelectedPublications.class,
             selector.select(evidence));
 
-    assertEquals(
-        RecoveryPublicationSource.SourceType.FDR1_XML,
-        selected.source().sourceType());
-
-    assertEquals(XML_SESSION, selected.source().sessionId());
+    assertEquals(1, selected.sources().size());
+    assertEquals(RecoveryPublicationSource.SourceType.FDR1_XML, selected.sources().get(0).sourceType());
+    assertEquals(XML_SESSION, selected.sources().get(0).sessionId());
   }
 
   @Test
@@ -128,7 +144,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldBlockAmbiguousXmlEvenWhenJsonIsEligible() {
+  void shouldPreferJsonOverAmbiguousXml() {
     var evidence =
         evidence(
             json(true),
@@ -136,10 +152,7 @@ class RecoveryPublicationSourceSelectorTest {
                 RecoveryFdr1SourceResolver.UnresolvedReason
                     .AMBIGUOUS_MATCH));
 
-    assertUnresolved(
-        selector.select(evidence),
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .XML_UNRESOLVED);
+    assertInstanceOf(RecoveryPublicationSourceSelector.Selected.class, selector.select(evidence));
   }
 
   @Test
@@ -183,7 +196,7 @@ class RecoveryPublicationSourceSelectorTest {
   }
 
   @Test
-  void shouldBlockCandidateLimitExceededEvenWhenJsonIsEligible() {
+  void shouldBlockXmlCandidateLimit() {
     var xml =
         new RecoveryFdr1SourceResolver.Unresolved(
             RecoveryFdr1SourceResolver.UnresolvedReason
@@ -195,18 +208,99 @@ class RecoveryPublicationSourceSelectorTest {
 
     var inspection = evidence(json(true), xml);
 
-    var unresolved =
-        assertInstanceOf(
-            RecoveryPublicationSourceSelector.Unresolved.class,
-            selector.select(inspection));
+    assertUnresolved(selector.select(inspection),
+        RecoveryPublicationSourceSelector.UnresolvedReason.XML_UNRESOLVED);
+  }
 
-    assertEquals(
-        RecoveryPublicationSourceSelector.UnresolvedReason
-            .XML_UNRESOLVED,
-        unresolved.reason());
+  @ParameterizedTest
+  @CsvSource({"true", "false"})
+  void shouldRejectConvertedOnlyXmlWhenJsonIsNotOriginal(boolean jsonMissing) {
+    var json = jsonMissing ? new RecoveryFdr3SourceVerifier.BlobMissing(candidate) : json(false);
+    assertUnresolved(selector.select(evidence(json, xml(false))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.ORIGIN_UNDETERMINED);
+  }
 
-    assertSame(inspection, unresolved.evidence());
-    assertSame(xml, unresolved.evidence().fdr1());
+  @Test
+  void shouldKeepAllOriginalXmlSessionsAndExcludeConvertedCopies() {
+    var first = xml(true).source();
+    var second = new RecoveryFdr1SourceVerifier.Inspected(first.source(),
+        new RecoveryFdr1BlobMetadataInspector.Valid(JSON_SESSION, true));
+    var converted = xml(false).source();
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH,
+        List.of(first, converted, second));
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selector.select(evidence(json(false), xml)));
+    assertEquals(Set.of(JSON_SESSION, XML_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+    assertEquals(2, selected.sources().size());
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+  void shouldSelectOneIdenticalCopyIndependentlyOfListingOrder(boolean reverseOrder) {
+    var first = xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64));
+    var second = xmlCopy("z.xml.zip", XML_SESSION, "a".repeat(64));
+    var matches = reverseOrder ? List.of(second, first) : List.of(first, second);
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selectCopies(matches));
+
+    assertEquals(1, selected.sources().size());
+    assertEquals(XML_SESSION, selected.sources().get(0).sessionId());
+    assertEquals("a.xml.zip", selected.sources().get(0).blob().blobName());
+  }
+
+  @Test
+  void shouldRejectDifferentContentForTheSameSession() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, "b".repeat(64)))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldCheckAllCopiesBeforeSelectingASession() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("c.xml.zip", XML_SESSION, "b".repeat(64)))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldRejectDuplicateWhenOneFingerprintIsMissing() {
+    assertUnresolved(selectCopies(List.of(
+        xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+        xmlCopy("b.xml.zip", XML_SESSION, null))),
+        RecoveryPublicationSourceSelector.UnresolvedReason.CONFLICTING_SESSION);
+  }
+
+  @Test
+  void shouldKeepDistinctSessionsEvenWhenContentIsIdentical() {
+    var selected = assertInstanceOf(RecoveryPublicationSourceSelector.SelectedPublications.class,
+        selectCopies(List.of(
+            xmlCopy("a.xml.zip", XML_SESSION, "a".repeat(64)),
+            xmlCopy("b.xml.zip", JSON_SESSION, "a".repeat(64)))));
+    assertEquals(2, selected.sources().size());
+    assertEquals(Set.of(XML_SESSION, JSON_SESSION), selected.sources().stream()
+        .map(RecoveryPublicationSource::sessionId).collect(java.util.stream.Collectors.toSet()));
+  }
+
+  private RecoveryPublicationSourceSelector.Selection selectCopies(
+      List<RecoveryFdr1SourceVerifier.Inspected> matches) {
+    var xml = new RecoveryFdr1SourceResolver.Unresolved(
+        RecoveryFdr1SourceResolver.UnresolvedReason.AMBIGUOUS_MATCH, new java.util.ArrayList<>(matches));
+    return selector.select(evidence(new RecoveryFdr3SourceVerifier.BlobMissing(candidate), xml));
+  }
+
+  private RecoveryFdr1SourceVerifier.Inspected xmlCopy(
+      String blobName, String sessionId, String fingerprint) {
+    var original = xml(true).source().source();
+    var snapshot = new RecoveryBlobSnapshot("fdr1-flows", blobName, "etag-copy", 100L, Map.of());
+    var inspected = new RecoveryFdr1SourceInspector.Inspection(candidate, snapshot,
+        original.envelope(), original.report(), original.comparison(), fingerprint);
+    return new RecoveryFdr1SourceVerifier.Inspected(inspected,
+        new RecoveryFdr1BlobMetadataInspector.Valid(sessionId, true));
   }
 
   private RecoveryPublicationSourceInspector.Inspection evidence(

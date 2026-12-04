@@ -26,6 +26,15 @@ public final class RecoveryPublicationDiscoveryItemFactory {
     Objects.requireNonNull(day, "day is required");
     Objects.requireNonNull(result, "result is required");
 
+    if (result instanceof RecoveryPublicationBatchService.ComparedPublications group) {
+      var publications = group.comparisons().stream()
+          .map(c -> (RecoveryPublicationDiscoveryItem.Compared)
+              comparedItem(jobId, day, new RecoveryPublicationBatchService.Compared(c)).outcome())
+          .toList();
+      return new RecoveryPublicationDiscoveryItem(jobId, day, group.candidate(),
+          new RecoveryPublicationDiscoveryItem.Publications(publications));
+    }
+
     if (result instanceof RecoveryPublicationBatchService.Compared compared) {
       return comparedItem(jobId, day, compared);
     }
@@ -127,9 +136,7 @@ public final class RecoveryPublicationDiscoveryItemFactory {
       details.put(
           "xmlElaborate",
           Boolean.toString(resolved.source().metadata().elaborate()));
-    } else {
-      var unresolved =
-          (RecoveryFdr1SourceResolver.Unresolved) result;
+    } else if (result instanceof RecoveryFdr1SourceResolver.Unresolved unresolved) {
 
       details.put("xmlReason", unresolved.reason().name());
       details.put(

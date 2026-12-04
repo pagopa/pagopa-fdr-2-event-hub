@@ -36,6 +36,33 @@ class RecoveryFlowRepositoryTest {
   private final RecoveryFlowRepository repository =
       new RecoveryFlowRepository(dataSource, 60);
 
+  @ParameterizedTest
+  @ValueSource(ints = {5000, 10000})
+  void shouldBindLargePageLimitWithoutChangingDayOrCursor(int size) throws SQLException {
+    assertTrue(repository.findPage(DAY, 74L, size).isEmpty());
+    verify(statement).setInt(4, size);
+    verify(statement).setLong(3, 74L);
+    verify(statement).setObject(1, DAY.atStartOfDay());
+    verify(statement).setObject(2, DAY.plusDays(1).atStartOfDay());
+    verify(statement).setQueryTimeout(60);
+  }
+
+  @Test
+  void shouldCountDistinctExistingCandidatesUsingBoundedDailyQuery() throws Exception {
+    when(resultSet.next()).thenReturn(true);
+    when(resultSet.getLong(1)).thenReturn(188L);
+    assertEquals(188L, repository.countCandidates(DAY));
+    var sql = org.mockito.ArgumentCaptor.forClass(String.class);
+    verify(connection).prepareStatement(sql.capture());
+    assertTrue(sql.getValue().contains("SELECT DISTINCT p.flow_id, p.flow_date"));
+    assertTrue(sql.getValue().contains("f.date = k.flow_date"));
+    assertTrue(sql.getValue().contains("OFFSET 0"));
+    verify(statement).setObject(1, DAY.atStartOfDay());
+    verify(statement).setObject(2, DAY.plusDays(1).atStartOfDay());
+    verify(statement).setQueryTimeout(60);
+    verify(connection).close();
+  }
+
   @BeforeEach
   void setUp() throws SQLException {
     when(dataSource.getConnection()).thenReturn(connection);
@@ -117,7 +144,7 @@ class RecoveryFlowRepositoryTest {
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {-1, 0, 1001})
+  @ValueSource(ints = {-1, 0, 10001})
   void shouldRejectInvalidPageSizeBeforeAccessingDatabase(int pageSize) {
     assertThrows(
         IllegalArgumentException.class,

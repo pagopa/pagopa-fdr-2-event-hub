@@ -2,7 +2,6 @@ package it.gov.pagopa.fdr.to.eventhub.model.recovery;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -162,10 +161,7 @@ public record RecoveryPublicationExecution(
   }
 
   public String rowKey() {
-    return String.format(
-        Locale.ROOT,
-        "EXECUTION_FLOW_%020d",
-        source.candidate().flowId());
+    return source.executionRowKey();
   }
 
   private void requireStatus(Status expected) {

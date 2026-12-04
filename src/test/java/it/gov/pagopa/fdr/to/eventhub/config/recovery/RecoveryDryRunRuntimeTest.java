@@ -205,9 +205,10 @@ class RecoveryDryRunRuntimeTest {
     }
   }
 
-  @Test
-  void shouldAcceptDiscoveryPage500BeforeValidatingPublicationConfiguration() {
-    Map<String, String> environment = Map.of("RECOVERY_DISCOVERY_PAGE_SIZE", "500");
+  @ParameterizedTest
+  @ValueSource(ints = {500, 5000, 10000})
+  void shouldAcceptLargeDiscoveryPageBeforeValidatingPublicationConfiguration(int size) {
+    Map<String, String> environment = Map.of("RECOVERY_DISCOVERY_PAGE_SIZE", Integer.toString(size));
 
     var failure = assertThrows(IllegalArgumentException.class,
         () -> RecoveryDryRunRuntime.fromEnvironment(environment));
@@ -217,7 +218,7 @@ class RecoveryDryRunRuntimeTest {
   @ParameterizedTest
   @CsvSource({
       "RECOVERY_DISCOVERY_PAGE_SIZE, 0",
-      "RECOVERY_DISCOVERY_PAGE_SIZE, 501",
+      "RECOVERY_DISCOVERY_PAGE_SIZE, 10001",
       "RECOVERY_JOB_PAGE_SIZE, 0",
       "RECOVERY_JOB_PAGE_SIZE, 101",
       "RECOVERY_POSTGRES_QUERY_TIMEOUT_SECONDS, 0",

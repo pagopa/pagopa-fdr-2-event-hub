@@ -22,13 +22,22 @@ public final class RecoveryPersistedPublicationDiscoveryService {
   private final RecoveryPublicationPageService pageService;
   private final RecoveryPublicationDiscoveryCheckpointRepository checkpoints;
   private final int pageSize;
+  private final boolean countCandidates;
 
   public RecoveryPersistedPublicationDiscoveryService(
       RecoveryFlowRepository flowRepository,
       RecoveryPublicationPageService pageService,
       RecoveryPublicationDiscoveryCheckpointRepository checkpoints,
       int pageSize) {
+    this(flowRepository, pageService, checkpoints, pageSize, false);
+  }
 
+  public RecoveryPersistedPublicationDiscoveryService(RecoveryFlowRepository flowRepository,
+      RecoveryPublicationPageService pageService,
+      RecoveryPublicationDiscoveryCheckpointRepository checkpoints,
+      int pageSize, boolean countCandidates) {
+
+    this.countCandidates = countCandidates;
     this.flowRepository = Objects.requireNonNull(flowRepository);
     this.pageService = Objects.requireNonNull(pageService);
     this.checkpoints = Objects.requireNonNull(checkpoints);
@@ -116,8 +125,20 @@ public final class RecoveryPersistedPublicationDiscoveryService {
       return existing.orElseThrow();
     }
 
+    Long total = null;
+    if (countCandidates) {
+      try {
+        total = flowRepository.countCandidates(day);
+      } catch (SQLException failure) {
+        // A bounded optional count must not prevent recovery of a large day.
+        java.util.logging.Logger.getLogger(getClass().getName()).log(
+            java.util.logging.Level.WARNING,
+            "Optional recovery candidate count failed; continuing without a total", failure);
+      }
+      requireOwnership.run();
+    }
     checkpoints.create(
-        RecoveryPublicationDiscoveryCheckpoint.start(jobId, day));
+        RecoveryPublicationDiscoveryCheckpoint.start(jobId, day).withTotalCandidateCount(total));
 
     return requireCheckpoint(jobId, day, requireOwnership);
   }

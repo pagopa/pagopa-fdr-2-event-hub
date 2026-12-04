@@ -71,6 +71,32 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
       List.of(item(candidate(1L)), item(candidate(2L)));
 
   @Test
+  void shouldCountOnceBeforeCreatingTheDayAndReuseTheSavedTotal() throws Exception {
+    var counted = initial.withTotalCandidateCount(188L);
+    when(checkpoints.find(JOB_ID, DAY)).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(stored(counted, "etag")));
+    when(flows.countCandidates(DAY)).thenReturn(188L);
+    var serviceWithCount = new RecoveryPersistedPublicationDiscoveryService(
+        flows, pages, checkpoints, 2, true);
+    assertEquals(188L, serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    assertEquals(188L, serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    verify(flows, times(1)).countCandidates(DAY);
+    verify(checkpoints).create(counted);
+  }
+
+  @Test
+  void shouldKeepRecoveryAvailableWhenOptionalCountTimesOut() throws Exception {
+    when(checkpoints.find(JOB_ID, DAY)).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(stored(initial, "etag")));
+    when(flows.countCandidates(DAY)).thenThrow(new java.sql.SQLTimeoutException("count timeout"));
+    var serviceWithCount = new RecoveryPersistedPublicationDiscoveryService(
+        flows, pages, checkpoints, 2, true);
+    org.junit.jupiter.api.Assertions.assertNull(
+        serviceWithCount.discover(JOB_ID, DAY, () -> false, ownership).totalCandidateCount());
+    verify(checkpoints).create(initial);
+  }
+
+  @Test
   void shouldCreateMissingCheckpointAndCompleteEmptyDay()
       throws Exception {
 
@@ -318,9 +344,10 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     verifyNoMoreInteractions(checkpoints);
   }
 
-  @Test
-  void shouldCheckpointAll500CandidatesAsOneSqlPage() throws Exception {
-    var largePage = java.util.stream.IntStream.rangeClosed(1, 500)
+  @ParameterizedTest
+  @ValueSource(ints = {500, 5000, 10000})
+  void shouldCheckpointAllCandidatesAsOneSqlPage(int size) throws Exception {
+    var largePage = java.util.stream.IntStream.rangeClosed(1, size)
         .mapToObj(i -> candidate(i)).toList();
     var largeSaved = largePage.stream()
         .map(RecoveryPersistedPublicationDiscoveryServiceTest::item).toList();
@@ -330,18 +357,18 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
         .thenReturn(Optional.of(stored(initial, "etag-0")))
         .thenReturn(Optional.of(stored(next, "etag-1")))
         .thenReturn(Optional.of(stored(completed, "etag-2")));
-    when(flows.findPage(DAY, 0L, 500)).thenReturn(largePage);
-    when(flows.findPage(DAY, 500L, 500)).thenReturn(List.of());
+    when(flows.findPage(DAY, 0L, size)).thenReturn(largePage);
+    when(flows.findPage(DAY, (long) size, size)).thenReturn(List.of());
     when(pages.process(JOB_ID, DAY, largePage, ownership)).thenReturn(largeSaved);
     var largeService = new RecoveryPersistedPublicationDiscoveryService(
-        flows, pages, checkpoints, 500);
+        flows, pages, checkpoints, size);
     assertEquals(completed, largeService.discover(JOB_ID, DAY, () -> true, ownership));
     verify(checkpoints).update(next, "etag-0");
     verify(checkpoints).update(completed, "etag-1");
   }
 
   @ParameterizedTest
-  @ValueSource(ints = {0, 501})
+  @ValueSource(ints = {0, 10001})
   void shouldRejectInvalidPageSize(int pageSize) {
     assertThrows(
         IllegalArgumentException.class,
@@ -556,7 +583,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     when(jsonVerifier.verify(second)).thenReturn(secondJson);
     when(xmlBlobs.listCandidates(second)).thenReturn(List.of());
 
-    var secondSource = sourceMapper.map(secondJson);
+    var secondSource = sourceMapper.map(secondJson).scopedToSession();
 
     var secondComparison =
         new RecoveryPublicationPresenceIndex.Comparison(

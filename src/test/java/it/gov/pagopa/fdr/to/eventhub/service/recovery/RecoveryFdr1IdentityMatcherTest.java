@@ -30,7 +30,9 @@ class RecoveryFdr1IdentityMatcherTest {
   @ValueSource(strings = {
       "2026-10-29T16:39:37.810Z",
       "2026-10-29T17:39:37.810+01:00",
-      "2026-10-29T17:39:37.810"
+      "2026-10-29T17:39:37.810",
+      "2026-10-29T16:39:37Z",
+      "2026-10-29T17:39:37+01:00"
   })
   void shouldMatchEquivalentDates(String date) {
     var identity = identity(FLOW, PSP, ORGANIZATION, date);
@@ -88,15 +90,50 @@ class RecoveryFdr1IdentityMatcherTest {
   }
 
   @Test
-  void shouldExposeFractionalSecondDifference() {
+  void shouldMatchXmlDateWithWholeSecondPrecision() {
     var identity =
         identity(FLOW, PSP, ORGANIZATION, "2026-10-29T16:39:37Z");
 
     var comparison = matcher.compare(candidate(), identity);
 
+    assertTrue(comparison.matches());
+    assertEquals(Set.of(), comparison.differences());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"195751", "764055"})
+  void shouldMatchUatRevisionsAgainstWholeSecondXml(String fraction) {
+    var candidate = new RecoveryFlowCandidate(
+        158195L,
+        "2026-11-1988888888888-063305195615",
+        1L,
+        "88888888888",
+        "15376371009",
+        LocalDateTime.parse("2026-11-19T06:33:05." + fraction));
+    var identity = identity(candidate.name(), candidate.pspDomainId(),
+        candidate.orgDomainId(), "2026-11-19T06:33:05Z");
+
+    assertTrue(matcher.compare(candidate, identity).matches());
+  }
+
+  @Test
+  void shouldStillRejectWrongIdentityWithWholeSecondXml() {
+    var identity = identity("another-flow", "another-psp", "another-org",
+        "2026-10-29T16:39:37Z");
+
     assertEquals(
-        Set.of(RecoveryFdr1IdentityMatcher.Field.FLOW_DATE),
-        comparison.differences());
+        EnumSet.of(RecoveryFdr1IdentityMatcher.Field.FLOW_NAME,
+            RecoveryFdr1IdentityMatcher.Field.PSP_DOMAIN_ID,
+            RecoveryFdr1IdentityMatcher.Field.ORG_DOMAIN_ID),
+        matcher.compare(candidate(), identity).differences());
+  }
+
+  @Test
+  void shouldRejectDifferentDayWithWholeSecondXml() {
+    var identity = identity(FLOW, PSP, ORGANIZATION, "2026-10-30T16:39:37Z");
+
+    assertEquals(Set.of(RecoveryFdr1IdentityMatcher.Field.FLOW_DATE),
+        matcher.compare(candidate(), identity).differences());
   }
 
   @Test
