@@ -24,6 +24,9 @@ import java.util.Objects;
 import java.util.Optional;
 import lombok.Getter;
 import org.slf4j.LoggerFactory;
+import com.azure.storage.blob.BlobClient;
+import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 
 /** Azure Functions with Azure Http trigger. */
 public class HttpBlobRecoveryFunction {
@@ -38,6 +41,7 @@ public class HttpBlobRecoveryFunction {
   @Getter private final EventHubProducerClient eventHubClientFlowTx;
   @Getter private final EventHubProducerClient eventHubClientReportedIUV;
   private FDR1XmlStAXParser fdr1XmlParser = new FDR1XmlStAXParser();
+  private final BlobTagService blobTagService;
 
   public HttpBlobRecoveryFunction() {
     this.eventHubClientFlowTx =
@@ -49,15 +53,21 @@ public class HttpBlobRecoveryFunction {
         CommonUtil.createEventHubClient(
             System.getenv("EVENT_HUB_REPORTEDIUV_CONNECTION_STRING"),
             System.getenv("EVENT_HUB_REPORTEDIUV_NAME"));
+
+    this.blobTagService =
+        new BlobTagService(new AppInsightTelemetryClient());
+
   }
 
   public HttpBlobRecoveryFunction(
       EventHubProducerClient eventHubClientFlowTx,
       EventHubProducerClient eventHubClientReportedIUV,
-      FDR1XmlStAXParser fdr1XmlParser) {
+      FDR1XmlStAXParser fdr1XmlParser,
+      BlobTagService blobTagService) {
     this.eventHubClientFlowTx = eventHubClientFlowTx;
     this.eventHubClientReportedIUV = eventHubClientReportedIUV;
     this.fdr1XmlParser = fdr1XmlParser;
+    this.blobTagService = blobTagService;
   }
 
   @FunctionName("HTTPBlobRecovery")
@@ -162,6 +172,11 @@ public class HttpBlobRecoveryFunction {
                       + " %s]",
                   flowName, fileName, container));
         }
+
+        if (sendFlowEvent && sendPaymentEvents) {
+          cleanupProcessingTags(container, fileName);
+        }
+
       }
 
       return CommonUtil.ok(
@@ -176,4 +191,29 @@ public class HttpBlobRecoveryFunction {
       return CommonUtil.serverError(request, "Internal Server Error");
     }
   }
+
+  private void cleanupProcessingTags(String container, String fileName) {
+
+    String fdrType =
+        fdr1Container.equals(container) ? "FDR1" : "FDR3";
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING",
+              container,
+              fileName);
+
+      blobTagService.removeBlobProcessingTags(blobClient, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to clean processing tags for blob {} in container {}",
+          fdrType,
+          fileName,
+          container,
+          e);
+    }
+  }
+
 }
