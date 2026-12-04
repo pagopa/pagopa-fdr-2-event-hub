@@ -44,7 +44,7 @@ class RecoveryPaymentEventPublisherTest {
       new RecoveryPaymentEventPublisher(producer);
 
   @Test
-  void shouldFinishStartedPublicationAfterSoftLimitButStopBeforeHostDeadline() throws Exception {
+  void shouldFinishStartedPublicationAfterSoftLimitButStopBeforeHostDeadline() {
     var ticker = new java.util.concurrent.atomic.AtomicLong();
     var first = batch(1);
     var second = batch(1);

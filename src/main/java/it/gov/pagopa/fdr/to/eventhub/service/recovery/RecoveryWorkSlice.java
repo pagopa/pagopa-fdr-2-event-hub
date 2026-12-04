@@ -7,7 +7,7 @@ import java.util.function.LongSupplier;
 /** Invocation-local cooperative budget. No scheduler or background work survives close(). */
 public final class RecoveryWorkSlice implements AutoCloseable {
   private static final ThreadLocal<RecoveryWorkSlice> CURRENT = new ThreadLocal<>();
-  private static final Duration SOFT_LIMIT = Duration.ofMinutes(10);
+  private static final Duration SOFT_LIMIT = Duration.ofMinutes(30);
   private static final Duration HARD_LIMIT = Duration.ofMinutes(45);
   private final LongSupplier ticker;
   private final long started;

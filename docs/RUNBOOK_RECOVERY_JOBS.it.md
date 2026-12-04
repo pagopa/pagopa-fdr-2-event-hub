@@ -175,7 +175,7 @@ in assenza della variabile, è `false`.
 
 ## Turni del worker, timeout e ripresa
 
-- Ogni invocazione ha un budget cooperativo di 10 minuti: prima di iniziare altro lavoro il worker salva l'avanzamento, restituisce `outcome=YIELDED` e rilascia il lease. Il job resta `RUNNING`, senza cambiare `nextDate`; `updatedAt` viene aggiornato. Il timer riprende lo stesso job automaticamente.
+- Ogni invocazione ha un budget cooperativo di 30 minuti: prima di iniziare altro lavoro il worker salva l'avanzamento, restituisce `outcome=YIELDED` e rilascia il lease. Il job resta `RUNNING`, senza cambiare `nextDate`; `updatedAt` viene aggiornato. Il timer riprende lo stesso job automaticamente.
 - La discovery termina il confronto ADX e il salvataggio dei candidati già ispezionati prima di cedere il turno. Mantiene i limiti PostgreSQL/ADX configurati, ma può completare una parte della pagina.
 - Con discovery completa, zero assenti e zero irrisolti, la giornata viene chiusa senza rileggere tutti gli item.
 - Se ci sono recuperi, il cursore viene salvato nella stessa tabella `fdrrecoveryitems`, PartitionKey `jobId_YYYY-MM-DD`, RowKey `EXECUTION_DAY`. `ExaminedCandidateCount` e `LastFlowId` mostrano l'avanzamento dell'esecuzione; il controllo di pausa del job viene riletto al massimo una volta al secondo. I controlli del lease restano attivi per ogni operazione.
