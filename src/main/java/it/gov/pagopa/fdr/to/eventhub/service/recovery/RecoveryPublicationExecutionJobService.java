@@ -157,7 +157,7 @@ public final class RecoveryPublicationExecutionJobService {
         execution.execute(
             jobId,
             day,
-            () -> shouldContinue(jobId, day, lease),
+            new RecoveryJobContinuation(() -> shouldContinue(jobId, day, lease)),
             lease::requireHeld);
 
     lease.requireHeld();

@@ -44,6 +44,32 @@ class RecoveryPaymentEventPublisherTest {
       new RecoveryPaymentEventPublisher(producer);
 
   @Test
+  void shouldFinishStartedPublicationAfterSoftLimitButStopBeforeHostDeadline() throws Exception {
+    var ticker = new java.util.concurrent.atomic.AtomicLong();
+    var first = batch(1);
+    var second = batch(1);
+    when(producer.createBatch()).thenReturn(first, second);
+    doAnswer(
+            call -> {
+              ticker.set(java.time.Duration.ofSeconds(5).toNanos());
+              return null;
+            })
+        .when(producer)
+        .send(first);
+    var closed = new AtomicBoolean();
+    var events = Stream.of(event(), event(), event()).onClose(() -> closed.set(true));
+    try (var slice =
+        new RecoveryWorkSlice(
+            ticker::get, java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(5))) {
+      ticker.set(java.time.Duration.ofSeconds(2).toNanos());
+      assertThrows(IllegalStateException.class, () -> publisher.publish(events, OWNERSHIP_HELD));
+    }
+    verify(producer).send(first);
+    verify(producer, never()).send(second);
+    assertTrue(closed.get());
+  }
+
+  @Test
   void shouldSendOriginalEventJsonAndCloseStream() throws Exception {
     var batch = batch(10);
     var closed = new AtomicBoolean();

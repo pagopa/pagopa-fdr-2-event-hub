@@ -45,6 +45,26 @@ public final class RecoveryJobWorkerStateService {
         requireOwnership);
   }
 
+  public void touchRunning(UUID jobId, Runnable requireOwnership) {
+    requireOwnership.run();
+    var stored = repository.find(jobId).orElseThrow();
+    requireOwnership.run();
+    var current = stored.job();
+    if (current.status() != RecoveryJobStatus.RUNNING) return;
+    var updated =
+        new RecoveryJob(
+            current.jobId(),
+            current.dateFrom(),
+            current.dateTo(),
+            current.dryRun(),
+            current.status(),
+            current.nextDate(),
+            current.createdAt(),
+            clock.instant());
+    repository.update(updated, stored.etag());
+    requireOwnership.run();
+  }
+
   public Optional<RecoveryJob> acknowledgePause(UUID jobId) {
     return acknowledgePause(jobId, () -> {});
   }

@@ -2,15 +2,18 @@ package it.gov.pagopa.fdr.to.eventhub.service.recovery;
 
 import com.microsoft.azure.kusto.data.exceptions.DataClientException;
 import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
+import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryExecutionCheckpoint;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryCheckpoint;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryItem;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationExecution;
+import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryPublicationDiscoveryCheckpointRepository;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryPublicationDiscoveryPageRepository;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -39,6 +42,7 @@ public final class RecoveryPublicationExecutionDayService {
   private final RecoveryPublicationDiscoveryPageRepository pages;
   private final RecoveryPublicationExecutionService executions;
   private final int pageSize;
+  private final RecoveryExecutionCheckpointRepository executionCheckpoints;
 
   public RecoveryPublicationExecutionDayService(
       RecoveryPublicationDiscoveryCheckpointRepository checkpoints,
@@ -46,6 +50,17 @@ public final class RecoveryPublicationExecutionDayService {
       RecoveryPublicationExecutionService executions,
       int pageSize) {
 
+    this(checkpoints, pages, executions, pageSize, null);
+  }
+
+  public RecoveryPublicationExecutionDayService(
+      RecoveryPublicationDiscoveryCheckpointRepository checkpoints,
+      RecoveryPublicationDiscoveryPageRepository pages,
+      RecoveryPublicationExecutionService executions,
+      int pageSize,
+      RecoveryExecutionCheckpointRepository executionCheckpoints) {
+
+    this.executionCheckpoints = executionCheckpoints;
     this.checkpoints =
         Objects.requireNonNull(checkpoints, "checkpoints is required");
 
@@ -78,9 +93,30 @@ public final class RecoveryPublicationExecutionDayService {
     var checkpoint =
         loadCheckpoint(jobId, day, requireOwnership);
 
-    var progress = new Progress(checkpoint);
+    // A verified, fully present day needs no item scan or send checks.
+    if (checkpoint.absentCandidateCount() == 0
+        && checkpoint.unresolvedCandidateCount() == 0
+        && checkpoint.presentCandidateCount() == checkpoint.candidateCount()) {
+      return new DayResult(
+          jobId,
+          day,
+          Status.COMPLETED,
+          checkpoint.candidateCount(),
+          0,
+          checkpoint.candidateCount(),
+          0,
+          0,
+          checkpoint.lastFlowId());
+    }
+
+    var store = new ProgressStore(checkpoint, requireOwnership);
+    var progress = store.restore();
 
     while (canContinue(shouldContinue, requireOwnership)) {
+      if (RecoveryWorkSlice.exhausted()) {
+        store.save(progress.snapshot());
+        RecoveryWorkSlice.yieldIfExhausted();
+      }
       var page =
           List.copyOf(
               pages.findPage(
@@ -97,21 +133,49 @@ public final class RecoveryPublicationExecutionDayService {
 
       validatePage(page, progress);
 
-      for (var item : page) {
-        if (!canContinue(shouldContinue, requireOwnership)) {
-          return progress.result(Status.PAUSED);
-        }
-
-        boolean uncertain =
-            processItem(item, progress, requireOwnership);
-
-        if (uncertain) {
-          return progress.result(Status.BLOCKED_UNCERTAIN);
-        }
-      }
+      var stopped = processPage(page, progress, store, shouldContinue, requireOwnership);
+      if (stopped.isPresent()) return stopped.orElseThrow();
+      store.save(progress.snapshot());
     }
 
+    store.save(progress.snapshot());
     return progress.result(Status.PAUSED);
+  }
+
+  private Optional<DayResult> processPage(
+      List<RecoveryPublicationDiscoveryItem> page,
+      Progress progress,
+      ProgressStore store,
+      BooleanSupplier shouldContinue,
+      Runnable requireOwnership)
+      throws IOException, DataClientException, DataServiceException {
+    for (var item : page) {
+        if (!canContinue(shouldContinue, requireOwnership)) {
+        store.save(progress.snapshot());
+        return Optional.of(progress.result(Status.PAUSED));
+      }
+      if (processRestartableItem(item, progress, store, requireOwnership)) {
+        return Optional.of(progress.result(Status.BLOCKED_UNCERTAIN));
+      }
+    }
+    return Optional.empty();
+  }
+
+  private boolean processRestartableItem(
+      RecoveryPublicationDiscoveryItem item,
+      Progress progress,
+      ProgressStore store,
+      Runnable requireOwnership)
+      throws IOException, DataClientException, DataServiceException {
+    var before = progress.snapshot();
+    try {
+      RecoveryWorkSlice.yieldIfExhausted();
+      return processItem(item, progress, requireOwnership);
+    } catch (RecoveryWorkSlice.Yield yielded) {
+      // A partial XML group resumes from the same candidate; its SENT records remain durable.
+      store.save(before);
+      throw yielded;
+    }
   }
 
   private RecoveryPublicationDiscoveryCheckpoint loadCheckpoint(
@@ -249,6 +313,7 @@ public final class RecoveryPublicationExecutionDayService {
     for (var publication : item.publicationItems()) {
       var source = ((RecoveryPublicationDiscoveryItem.Compared) publication.outcome()).source();
       if (!progress.publicationSessions.add(source.executionRowKey())) continue;
+      RecoveryWorkSlice.yieldIfExhausted();
       requireOwnership.run();
       var childProgress = new Progress(progress.checkpoint);
       boolean uncertain = processItem(publication, childProgress, requireOwnership);
@@ -284,6 +349,44 @@ public final class RecoveryPublicationExecutionDayService {
     }
   }
 
+  private final class ProgressStore {
+    private final RecoveryPublicationDiscoveryCheckpoint checkpoint;
+    private final Runnable ownership;
+    private RecoveryExecutionCheckpointRepository.Stored stored;
+
+    private ProgressStore(RecoveryPublicationDiscoveryCheckpoint checkpoint, Runnable ownership) {
+      this.checkpoint = checkpoint;
+      this.ownership = ownership;
+      if (executionCheckpoints != null) {
+        ownership.run();
+        stored = executionCheckpoints.find(checkpoint).orElse(null);
+        ownership.run();
+      }
+    }
+
+    private Progress restore() {
+      var progress = new Progress(checkpoint);
+      if (stored != null) progress.restore(stored.checkpoint());
+      return progress;
+    }
+
+    private void save(RecoveryExecutionCheckpoint snapshot) {
+      if (executionCheckpoints == null) return;
+      ownership.run();
+      stored = executionCheckpoints.save(snapshot, stored == null ? null : stored.etag());
+      ownership.run();
+      java.util.logging.Logger.getLogger(RecoveryPublicationExecutionDayService.class.getName())
+          .info(
+              "Recovery execution checkpoint: jobId=%s, day=%s, examined=%d/%d, lastFlowId=%d"
+                  .formatted(
+                      checkpoint.jobId(),
+                      checkpoint.day(),
+                      snapshot.examined(),
+                      checkpoint.candidateCount(),
+                      snapshot.lastFlowId()));
+    }
+  }
+
   private static final class Progress {
 
     private final RecoveryPublicationDiscoveryCheckpoint checkpoint;
@@ -303,6 +406,32 @@ public final class RecoveryPublicationExecutionDayService {
         RecoveryPublicationDiscoveryCheckpoint checkpoint) {
 
       this.checkpoint = checkpoint;
+    }
+
+    private RecoveryExecutionCheckpoint snapshot() {
+      return new RecoveryExecutionCheckpoint(
+          checkpoint,
+          examined,
+          absentSeen,
+          presentSeen,
+          unresolved,
+          publicationsExamined,
+          sent,
+          present,
+          uncertain,
+          lastFlowId);
+    }
+
+    private void restore(RecoveryExecutionCheckpoint saved) {
+      examined = saved.examined();
+      absentSeen = saved.absentSeen();
+      presentSeen = saved.presentSeen();
+      unresolved = saved.unresolved();
+      publicationsExamined = saved.publicationsExamined();
+      sent = saved.sent();
+      present = saved.present();
+      uncertain = saved.uncertain();
+      lastFlowId = saved.lastFlowId();
     }
 
     private DayResult finish() {

@@ -119,9 +119,9 @@ La query di discovery deduplica le coppie `(flow_id, flow_date)` dei pagamenti d
 
 | Parametro | DEV | UAT | PROD |
 |---|---|---|---|
-| `RECOVERY_DISCOVERY_PAGE_SIZE` | 10 | 100 | 500 |
+| `RECOVERY_DISCOVERY_PAGE_SIZE` | 10 | 100 | 5000 |
 | `RECOVERY_JOB_PAGE_SIZE` | 10 | 10 | 10 |
-| `RECOVERY_ADX_BATCH_SIZE` | 100 | 100 | 250 |
+| `RECOVERY_ADX_BATCH_SIZE` | 100 | 100 | 5000 |
 
 `RECOVERY_DISCOVERY_PAGE_SIZE` indica il numero massimo di revisioni di flusso
 candidate estratte dal database storico per ogni pagina della discovery di una
@@ -133,11 +133,11 @@ letti da Azure Table Storage quando la coda interna del dispatcher è vuota.
 
 La discovery ammette fino a 10.000 candidati per pagina PostgreSQL (default 100). Il batch ADX è configurato tramite `RECOVERY_ADX_BATCH_SIZE` (default 100, valori ammessi 1–10.000). 
 Le letture degli item e la pagina di esecuzione restano limitate a 100. 
-Il checkpoint di discovery avanza dopo il completamento dell’intera pagina PostgreSQL; un retry riutilizza gli item già salvati nei batch precedenti.
+Il checkpoint di discovery avanza dopo il salvataggio di un prefisso contiguo della pagina PostgreSQL, anche se il turno termina prima della fine della pagina. Un retry riutilizza gli item già salvati.
 
 `RECOVERY_ADX_BATCH_SIZE` limita le pubblicazioni confrontate in ogni richiesta ADX. 
-Le richieste restano sequenziali e non vengono accorpate tra pagine PostgreSQL: con 500 candidati e una pubblicazione
-per candidato, PROD esegue 2 query ADX da 250 durante la discovery. 
+Le richieste restano sequenziali e non vengono accorpate tra pagine PostgreSQL: con 5000 candidati e una pubblicazione
+per candidato, una pagina completa può essere confrontata con una query ADX da 5000.
 
 ## Selezione delle sorgenti e pubblicazioni XML multiple
 
@@ -171,3 +171,17 @@ Con `RECOVERY_DISCOVERY_COUNT_ENABLED=true` il worker esegue un conteggio inizia
 per ogni nuova giornata del job, prima delle pagine di discovery. Il valore è
 abilitato nei values Helm DEV/UAT/PROD di questo intervento; il default del codice,
 in assenza della variabile, è `false`.
+
+
+## Turni del worker, timeout e ripresa
+
+- Ogni invocazione ha un budget cooperativo di 10 minuti: prima di iniziare altro lavoro il worker salva l'avanzamento, restituisce `outcome=YIELDED` e rilascia il lease. Il job resta `RUNNING`, senza cambiare `nextDate`; `updatedAt` viene aggiornato. Il timer riprende lo stesso job automaticamente.
+- La discovery termina il confronto ADX e il salvataggio dei candidati già ispezionati prima di cedere il turno. Mantiene i limiti PostgreSQL/ADX configurati, ma può completare una parte della pagina.
+- Con discovery completa, zero assenti e zero irrisolti, la giornata viene chiusa senza rileggere tutti gli item.
+- Se ci sono recuperi, il cursore viene salvato nella stessa tabella `fdrrecoveryitems`, PartitionKey `jobId_YYYY-MM-DD`, RowKey `EXECUTION_DAY`. `ExaminedCandidateCount` e `LastFlowId` mostrano l'avanzamento dell'esecuzione; il controllo di pausa del job viene riletto al massimo una volta al secondo. I controlli del lease restano attivi per ogni operazione.
+- Il cursore di esecuzione avanza dopo candidati completati e viene salvato a fine pagina (massimo 100 item), in pausa e al cambio di turno. Dopo un crash si può rileggere l'ultima parte non salvata: i record di pubblicazione già `SENT` o `SKIPPED_PRESENT` impediscono un nuovo invio.
+- Un gruppo XML interrotto tra pubblicazioni viene ripreso dallo stesso candidato. Ogni sessione mantiene il proprio record di esecuzione; non vengono saltate le sessioni ancora da inviare.
+- Un invio già `SENDING` non viene interrotto dal budget ordinario. È previsto un controllo di sicurezza a 45 minuti tra eventi/batch, prima del timeout host di un'ora. Le operazioni esterne mantengono i propri timeout: il budget è cooperativo, non una garanzia contro una chiamata esterna bloccata. Un invio parziale o dall'esito incerto resta `UNCERTAIN` e richiede verifica manuale; non viene reinviato automaticamente.
+- `DISCOVERED` e `remainingCandidateCount=0` descrivono soltanto la discovery. Se ci sono invii, la giornata avanza dopo la loro conclusione. I contatori di esecuzione possono ricontare una pubblicazione condivisa tra candidati in turni diversi; l'idempotenza degli invii è gestita dai record per pubblicazione.
+
+Non sono richieste modifiche infrastrutturali né un nuovo job: i job `RUNNING` e i checkpoint di discovery esistenti vengono riutilizzati dopo il deploy. Non cancellare i record `EXECUTION_*` per forzare una ripartenza.

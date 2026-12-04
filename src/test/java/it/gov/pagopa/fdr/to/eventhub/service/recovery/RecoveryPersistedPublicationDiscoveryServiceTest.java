@@ -71,6 +71,38 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
       List.of(item(candidate(1L)), item(candidate(2L)));
 
   @Test
+  void shouldCheckpointInspectedPrefixBeforeYieldingAndResumeFromIt() throws Exception {
+    var ticker = new java.util.concurrent.atomic.AtomicLong();
+    var prefix = saved.subList(0, 1);
+    var advanced = initial.afterSavedPage(prefix);
+    when(checkpoints.find(JOB_ID, DAY))
+        .thenReturn(Optional.of(stored(initial, "old")), Optional.of(stored(advanced, "new")));
+    when(flows.findPage(DAY, 0, 2)).thenReturn(page);
+    when(pages.process(JOB_ID, DAY, page, ownership))
+        .thenAnswer(
+            invocation -> {
+              ticker.set(java.time.Duration.ofSeconds(1).toNanos());
+              return prefix;
+            });
+    try (var slice =
+        new RecoveryWorkSlice(
+            ticker::get, java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(5))) {
+      assertThrows(
+          RecoveryWorkSlice.Yield.class,
+          () -> service.discover(JOB_ID, DAY, () -> true, ownership));
+    }
+    verify(checkpoints).update(advanced, "old");
+    when(checkpoints.find(JOB_ID, DAY))
+        .thenReturn(
+            Optional.of(stored(advanced, "new")),
+            Optional.of(stored(advanced.completeDiscovery(), "done")));
+    when(flows.findPage(DAY, 1, 2)).thenReturn(List.of());
+    assertEquals(
+        advanced.completeDiscovery(), service.discover(JOB_ID, DAY, () -> true, ownership));
+    verify(flows).findPage(DAY, 1, 2);
+  }
+
+  @Test
   void shouldCountOnceBeforeCreatingTheDayAndReuseTheSavedTotal() throws Exception {
     var counted = initial.withTotalCandidateCount(188L);
     when(checkpoints.find(JOB_ID, DAY)).thenReturn(Optional.empty())

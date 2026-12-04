@@ -37,10 +37,10 @@ public final class RecoveryPaymentEventPublisher {
   /**
    * Consumes and closes the supplied event stream.
    *
-   * Acknowledgement refers to Event Hub send completion, not ADX ingestion.
-   * The producer is externally owned and is not closed here.
+   * <p>Acknowledgement refers to Event Hub send completion, not ADX ingestion. The producer is
+   * externally owned and is not closed here.
    *
-   * Exceptions propagate. Earlier batches may already have been accepted.
+   * <p>Exceptions propagate. Earlier batches may already have been accepted.
    */
   public PublishResult publish(
       Stream<ReportedIUVEventModel> events,
@@ -57,6 +57,7 @@ public final class RecoveryPaymentEventPublisher {
 
       while (true) {
         requireOwnership.run();
+        RecoveryWorkSlice.requireTimeRemaining();
 
         if (!iterator.hasNext()) {
           break;
@@ -133,6 +134,7 @@ public final class RecoveryPaymentEventPublisher {
 
       requireOwnership.run();
 
+      RecoveryWorkSlice.requireTimeRemaining();
       producer.send(batch);
 
       acknowledgedEvents =

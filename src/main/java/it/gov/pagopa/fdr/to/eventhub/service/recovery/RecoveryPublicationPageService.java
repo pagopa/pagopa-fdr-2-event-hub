@@ -68,7 +68,9 @@ public final class RecoveryPublicationPageService {
     List<RecoveryPublicationDiscoveryItem> results = new ArrayList<>(page.size());
     for (int start = 0; start < page.size(); start += adxBatchSize) {
       int end = Math.min(start + adxBatchSize, page.size());
-      results.addAll(processBatch(jobId, day, page.subList(start, end), requireOwnership));
+      var batch = processBatch(jobId, day, page.subList(start, end), requireOwnership);
+      results.addAll(batch);
+      if (batch.size() != end - start || RecoveryWorkSlice.exhausted()) break;
     }
     return List.copyOf(results);
   }
@@ -92,6 +94,7 @@ public final class RecoveryPublicationPageService {
           discoverMissing(jobId, day, missing, requireOwnership);
 
       for (var item : items) {
+        RecoveryWorkSlice.requireTimeRemaining();
         requireOwnership.run();
 
         var persisted = itemRepository.createOrRead(item);
@@ -104,15 +107,20 @@ public final class RecoveryPublicationPageService {
       }
     }
 
-    return page.stream()
-        .map(candidate -> saved.get(candidate.flowId()))
-        .toList();
+    List<RecoveryPublicationDiscoveryItem> prefix = new ArrayList<>();
+    for (var candidate : page) {
+      var item = saved.get(candidate.flowId());
+      if (item == null) break;
+      prefix.add(item);
+    }
+    return List.copyOf(prefix);
   }
 
   private Map<Long, RecoveryPublicationDiscoveryItem> readSavedItems(UUID jobId, LocalDate day,
       List<RecoveryFlowCandidate> page, Runnable requireOwnership) {
     Map<Long, RecoveryPublicationDiscoveryItem> saved = new HashMap<>();
     for (int start = 0; start < page.size(); start += ITEM_READ_BATCH_SIZE) {
+      RecoveryWorkSlice.requireTimeRemaining();
       requireOwnership.run();
       int end = Math.min(start + ITEM_READ_BATCH_SIZE, page.size());
       saved.putAll(itemRepository.findForPage(jobId, day, page.subList(start, end)));
@@ -134,12 +142,14 @@ public final class RecoveryPublicationPageService {
 
     requireOwnership.run();
 
-    if (results.size() != missing.size()) {
+    if (results.isEmpty()
+        || results.size() > missing.size()
+        || (results.size() != missing.size() && !RecoveryWorkSlice.exhausted())) {
       throw new IllegalStateException(
           "Discovery result count differs from missing candidate count");
     }
 
-    for (int index = 0; index < missing.size(); index++) {
+    for (int index = 0; index < results.size(); index++) {
       if (!missing.get(index).equals(results.get(index).candidate())) {
         throw new IllegalStateException(
             "Discovery results do not match candidate order and identity");

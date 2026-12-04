@@ -91,6 +91,7 @@ public final class RecoveryFdr1SourceResolver {
         new ArrayList<>();
 
     for (var blob : blobs) {
+      RecoveryWorkSlice.requireTimeRemaining();
       inspections.add(sourceVerifier.verify(candidate, blob));
     }
 

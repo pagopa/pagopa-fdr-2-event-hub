@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -62,6 +62,89 @@ class RecoveryPublicationExecutionDayServiceTest {
           checkpoints, pages, executions, PAGE_SIZE);
 
   @Test
+  void shouldCompleteHugeFullyPresentDayWithoutReadingItems() throws Exception {
+    var completed =
+        new RecoveryPublicationDiscoveryCheckpoint(
+            JOB_ID,
+            DAY,
+            68103454,
+            163495,
+            0,
+            163495,
+            0,
+            33,
+            RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED);
+    when(checkpoints.find(JOB_ID, DAY))
+        .thenReturn(
+            Optional.of(
+                new StoredRecoveryPublicationDiscoveryCheckpoint(completed, "discovery-etag")));
+    var cursors =
+        mock(
+            it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository
+                .class);
+    var sliced =
+        new RecoveryPublicationExecutionDayService(
+            checkpoints, pages, executions, PAGE_SIZE, cursors);
+    var result = sliced.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
+    assertEquals(RecoveryPublicationExecutionDayService.Status.COMPLETED, result.status());
+    assertEquals(163495, result.presentPublications());
+    verifyNoInteractions(pages, executions, cursors);
+  }
+
+  @Test
+  void shouldPersistPartialPageAndResumeMissingPublicationsInNewService() throws Exception {
+    var items = List.of(absent(1), absent(2), absent(3));
+    stubDay(items);
+    var ticker = new java.util.concurrent.atomic.AtomicLong();
+    var cursors =
+        mock(
+            it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository
+                .class);
+    var saved =
+        new java.util.concurrent.atomic.AtomicReference<
+            it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository
+                .Stored>();
+    when(cursors.find(any())).thenAnswer(invocation -> Optional.ofNullable(saved.get()));
+    when(cursors.save(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              var value =
+                  new it.gov.pagopa.fdr.to.eventhub.repository.recovery
+                      .RecoveryExecutionCheckpointRepository.Stored(
+                      invocation.getArgument(0), "execution-etag");
+              saved.set(value);
+              return value;
+            });
+    when(executions.execute(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              ticker.set(java.time.Duration.ofSeconds(1).toNanos());
+              return sent(invocation.getArgument(0));
+            });
+    var firstWorker =
+        new RecoveryPublicationExecutionDayService(
+            checkpoints, pages, executions, PAGE_SIZE, cursors);
+    try (var slice =
+        new RecoveryWorkSlice(
+            ticker::get, java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(5))) {
+      assertThrows(
+          RecoveryWorkSlice.Yield.class,
+          () -> firstWorker.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD));
+    }
+    assertEquals(1, saved.get().checkpoint().lastFlowId());
+    when(pages.findPage(JOB_ID, DAY, 1, PAGE_SIZE)).thenReturn(items.subList(1, 3));
+    var restarted =
+        new RecoveryPublicationExecutionDayService(
+            checkpoints, pages, executions, PAGE_SIZE, cursors);
+    var result = restarted.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
+    assertEquals(RecoveryPublicationExecutionDayService.Status.COMPLETED, result.status());
+    assertEquals(3, result.sentPublications());
+    verify(executions, times(1)).execute(items.get(0), OWNERSHIP_HELD);
+    verify(executions, times(1)).execute(items.get(1), OWNERSHIP_HELD);
+    verify(executions, times(1)).execute(items.get(2), OWNERSHIP_HELD);
+  }
+
+  @Test
   void shouldNotCountOrExecuteTheSameSessionTwiceAcrossCandidates() throws Exception {
     var base = absent(1L);
     var original = ((RecoveryPublicationDiscoveryItem.Compared) base.outcome()).source();
@@ -87,6 +170,88 @@ class RecoveryPublicationExecutionDayServiceTest {
     assertEquals(1, result.examinedPublications());
     assertEquals(2, result.lastExaminedFlowId());
     verify(executions, times(1)).execute(any(), any());
+  }
+
+  @Test
+  void shouldResumeAllSessionsOfPartiallyProcessedXmlCandidate() throws Exception {
+    var base = absent(1L);
+    var original = ((RecoveryPublicationDiscoveryItem.Compared) base.outcome()).source();
+    var xml =
+        new RecoveryPublicationSource(
+            original.candidate(),
+            new RecoveryBlobSnapshot("fdr1-flows", "original.xml.zip", "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR1_XML,
+            original.sessionId(),
+            original.eventFlowDate(),
+            true);
+    var second =
+        new RecoveryPublicationSource(
+            xml.candidate(),
+            xml.blob(),
+            xml.sourceType(),
+            "22222222-2222-4222-8222-222222222222",
+            xml.eventFlowDate(),
+            true);
+    var group =
+        new RecoveryPublicationDiscoveryItem(
+            JOB_ID,
+            DAY,
+            base.candidate(),
+            new RecoveryPublicationDiscoveryItem.Publications(
+                List.of(
+                    new RecoveryPublicationDiscoveryItem.Compared(
+                        xml, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0),
+                    new RecoveryPublicationDiscoveryItem.Compared(
+                        second, RecoveryPublicationDiscoveryItem.Status.ABSENT, 0))));
+    stubDay(List.of(group));
+    var ticker = new java.util.concurrent.atomic.AtomicLong();
+    var cursors =
+        mock(
+            it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository
+                .class);
+    var saved =
+        new java.util.concurrent.atomic.AtomicReference<
+            it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryExecutionCheckpointRepository
+                .Stored>();
+    when(cursors.find(any())).thenAnswer(invocation -> Optional.ofNullable(saved.get()));
+    when(cursors.save(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              var state =
+                  new it.gov.pagopa.fdr.to.eventhub.repository.recovery
+                      .RecoveryExecutionCheckpointRepository.Stored(
+                      invocation.getArgument(0), "execution-etag");
+              saved.set(state);
+              return state;
+            });
+    when(executions.execute(any(), any()))
+        .thenAnswer(
+            invocation -> {
+              ticker.set(java.time.Duration.ofSeconds(1).toNanos());
+              return sent(invocation.getArgument(0));
+            });
+    var worker =
+        new RecoveryPublicationExecutionDayService(
+            checkpoints, pages, executions, PAGE_SIZE, cursors);
+    try (var slice =
+        new RecoveryWorkSlice(
+            ticker::get, java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(5))) {
+      assertThrows(
+          RecoveryWorkSlice.Yield.class,
+          () -> worker.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD));
+    }
+    assertEquals(0, saved.get().checkpoint().lastFlowId());
+    var publications = group.publicationItems();
+    verify(executions, never()).execute(eq(publications.get(1)), any());
+    var restarted =
+        new RecoveryPublicationExecutionDayService(
+            checkpoints, pages, executions, PAGE_SIZE, cursors);
+    var result = restarted.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
+    assertEquals(RecoveryPublicationExecutionDayService.Status.COMPLETED, result.status());
+    assertEquals(2, result.sentPublications());
+    // The first publication is revisited; ExecutionService reuses its durable SENT record.
+    verify(executions, times(2)).execute(publications.get(0), OWNERSHIP_HELD);
+    verify(executions).execute(publications.get(1), OWNERSHIP_HELD);
   }
 
   @Test
