@@ -377,13 +377,14 @@ public final class RecoveryPublicationExecutionDayService {
       ownership.run();
       java.util.logging.Logger.getLogger(RecoveryPublicationExecutionDayService.class.getName())
           .info(
-              "Recovery execution checkpoint: jobId=%s, day=%s, examined=%d/%d, lastFlowId=%d"
-                  .formatted(
-                      checkpoint.jobId(),
-                      checkpoint.day(),
-                      snapshot.examined(),
-                      checkpoint.candidateCount(),
-                      snapshot.lastFlowId()));
+              () ->
+                  "Recovery execution checkpoint: jobId=%s, day=%s, examined=%d/%d, lastFlowId=%d"
+                      .formatted(
+                          checkpoint.jobId(),
+                          checkpoint.day(),
+                          snapshot.examined(),
+                          checkpoint.candidateCount(),
+                          snapshot.lastFlowId()));
     }
   }
 

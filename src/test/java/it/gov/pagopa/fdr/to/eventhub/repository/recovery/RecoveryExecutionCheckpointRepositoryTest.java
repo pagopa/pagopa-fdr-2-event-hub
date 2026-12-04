@@ -77,9 +77,8 @@ class RecoveryExecutionCheckpointRepositoryTest {
     var advanced = new RecoveryExecutionCheckpoint(discovery, 2, 1, 1, 0, 2, 1, 1, 0, 2);
     assertEquals(advanced, repository.save(advanced, stored.etag()).checkpoint());
     assertEquals(2L, entity.get().getProperty("LastFlowId"));
-    assertThrows(
-        IllegalStateException.class,
-        () -> repository.find(discovery.withTotalCandidateCount(999L)));
+    var differentDiscovery = discovery.withTotalCandidateCount(999L);
+    assertThrows(IllegalStateException.class, () -> repository.find(differentDiscovery));
     entity.get().addProperty("ProgressJson", "{}");
     assertThrows(IllegalStateException.class, () -> repository.find(discovery));
   }
