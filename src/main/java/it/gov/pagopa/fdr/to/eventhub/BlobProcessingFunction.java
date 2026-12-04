@@ -137,6 +137,8 @@ public class BlobProcessingFunction {
           }
           flusso.setMetadata(blobMetadata);
 
+          simulateError();
+
           logger.info(
                 "[FDR1] Parsed Finished at: {} for Blob container: {}, name: {}",
                 LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
@@ -234,10 +236,6 @@ public class BlobProcessingFunction {
         try (GZIPInputStream gzipStream = new GZIPInputStream(resultGzip.key)) {
           flow = CommonUtil.parseJSON(gzipStream);
           flow.setMetadata(blobMetadata);
-
-          logger.info("[FDR3] Simulate Error");
-          simulateError();
-
 
           String flowId = flow.getFdr();
 
