@@ -235,6 +235,10 @@ public class BlobProcessingFunction {
           flow = CommonUtil.parseJSON(gzipStream);
           flow.setMetadata(blobMetadata);
 
+          logger.info("[FDR3] Simulate OOM");
+          simulateOutOfMemory();
+
+
           String flowId = flow.getFdr();
 
           logger.info(
@@ -313,6 +317,13 @@ public class BlobProcessingFunction {
             && blobMetadata.containsKey("insertedTimestamp"),
         blobMetadata != null
             && "false".equalsIgnoreCase(blobMetadata.get("elaborate")));
+  }
+
+  private void simulateOutOfMemory() {
+
+      logger.warn("[FDR3] Simulating OutOfMemoryError for testing");
+
+      throw new OutOfMemoryError("Simulated OOM for testing");
   }
 
 }
