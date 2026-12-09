@@ -332,7 +332,7 @@ class RecoveryPublicationExecutionDayServiceTest {
   }
 
   @Test
-  void shouldProcessOtherItemsButBlockCompletionForUnresolved()
+  void shouldSendOtherItemsAndCompleteWithFailuresForUnresolved()
       throws Exception {
 
     var unresolved =
@@ -346,7 +346,7 @@ class RecoveryPublicationExecutionDayServiceTest {
         service.execute(JOB_ID, DAY, () -> true, OWNERSHIP_HELD);
 
     assertEquals(
-        RecoveryPublicationExecutionDayService.Status.BLOCKED_UNRESOLVED,
+        RecoveryPublicationExecutionDayService.Status.COMPLETED_WITH_FAILED,
         result.status());
 
     assertEquals(1L, result.unresolvedPublications());

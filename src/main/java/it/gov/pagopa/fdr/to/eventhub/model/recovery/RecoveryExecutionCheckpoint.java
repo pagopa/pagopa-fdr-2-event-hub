@@ -17,7 +17,7 @@ public record RecoveryExecutionCheckpoint(
 
   public RecoveryExecutionCheckpoint {
     Objects.requireNonNull(discovery, "discovery is required");
-    if (discovery.status() != RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED
+    if (!discovery.completed()
         || examined < 0
         || examined > discovery.candidateCount()
         || absentSeen < 0

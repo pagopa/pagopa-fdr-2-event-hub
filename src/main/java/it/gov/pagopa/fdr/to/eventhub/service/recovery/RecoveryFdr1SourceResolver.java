@@ -145,8 +145,6 @@ public final class RecoveryFdr1SourceResolver {
       RecoveryFdr1SourceInspector.Inspection source) {
 
     return Objects.equals(
-            source.envelope().name(), source.report().name())
-        && source.report().declaredPaymentCount()
-            == source.report().observedPaymentCount();
+            source.envelope().name(), source.report().name());
   }
 }

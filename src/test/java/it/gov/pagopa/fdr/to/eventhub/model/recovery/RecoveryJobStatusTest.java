@@ -22,6 +22,7 @@ class RecoveryJobStatusTest {
           "PENDING->FAILED",
           "RUNNING->PAUSING",
           "RUNNING->COMPLETED",
+          "RUNNING->COMPLETED_WITH_FAILED",
           "RUNNING->FAILED",
           "PAUSING->PAUSED",
           "PAUSING->FAILED",
@@ -72,7 +73,7 @@ class RecoveryJobStatusTest {
   @ParameterizedTest
   @EnumSource(
       value = RecoveryJobStatus.class,
-      names = {"COMPLETED", "FAILED"})
+      names = {"COMPLETED", "COMPLETED_WITH_FAILED", "FAILED"})
   void shouldPreventRestartingTerminalJobs(RecoveryJobStatus source) {
     assertFalse(source.canTransitionTo(RecoveryJobStatus.PENDING));
     assertFalse(source.canTransitionTo(RecoveryJobStatus.RUNNING));

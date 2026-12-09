@@ -132,7 +132,8 @@ class RecoveryRunnableExecutionJobRepositoryTest {
         day,
         dryRun,
         status,
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? day.plusDays(1)
             : day,
         now,

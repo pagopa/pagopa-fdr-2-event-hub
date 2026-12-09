@@ -182,7 +182,7 @@ class RecoveryFdr1SourceResolverTest {
   }
 
   @Test
-  void shouldRejectInconsistentPaymentCount() throws IOException {
+  void shouldAcceptDifferentDeclaredAndObservedPaymentCounts() throws IOException {
     when(blobRepository.listCandidates(candidate))
         .thenReturn(List.of(first));
 
@@ -191,10 +191,7 @@ class RecoveryFdr1SourceResolverTest {
 
     var result = resolver.resolve(candidate);
 
-    assertUnresolved(
-        result,
-        RecoveryFdr1SourceResolver.UnresolvedReason
-            .INCONSISTENT_REPORT);
+    assertInstanceOf(RecoveryFdr1SourceResolver.Resolved.class, result);
   }
 
   @Test

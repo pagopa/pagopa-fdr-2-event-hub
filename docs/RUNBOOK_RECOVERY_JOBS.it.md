@@ -46,7 +46,7 @@ Invocare nuovamente **POST `/recovery/jobs`**, con lo stesso intervallo e `dryRu
 }
 ```
 
-Monitorare il **nuovo `jobId`** con le API precedenti. Il completamento, in questo caso, prevede anche l’ingestione di ADX (se necessario).
+Monitorare il **nuovo `jobId`** con le API precedenti. Il completamento conferma la conclusione del recupero; l’ingestione ADX va verificata separatamente.
 
 Dopo il completamento bisogna verificare l’arrivo in ADX. Una possibile opzione è di eseguire un **nuovo dry-run sullo stesso intervallo**: attesi zero assenti e zero unresolved, a parità di candidati.
 
@@ -58,7 +58,7 @@ Dopo il completamento bisogna verificare l’arrivo in ADX. Una possibile opzion
 | **POST `/recovery/jobs/{jobId}/pause`** | Richiede la pausa; un job attivo passa da `PAUSING` a `PAUSED` quando il worker recepisce la richiesta. |
 | **POST `/recovery/jobs/{jobId}/resume`** | Rimette in coda un job `PAUSED`, conservando l’avanzamento. |
 
-Le due API non richiedono body. I job negli stati `COMPLETED` o `FAILED` non ripartono tramite resume.
+Le due API non richiedono body. I job negli stati `COMPLETED`, `COMPLETED_WITH_FAILED` o `FAILED` non ripartono tramite resume.
 
 ## Stati
 
@@ -69,10 +69,12 @@ Le due API non richiedono body. I job negli stati `COMPLETED` o `FAILED` non rip
 | `PENDING` | Job in attesa del worker. |
 | `RUNNING` | Elaborazione in corso. Controllare discovery e log se l’avanzamento si arresta. |
 | `PAUSING` / `PAUSED` | Pausa richiesta / raggiunta. Attendere `PAUSED` prima di riprendere. |
-| `COMPLETED` | Elaborazione terminata. In dry-run controllare comunque gli unresolved; nel recupero verificare anche l’arrivo in ADX. |
+| `COMPLETED` | Elaborazione terminata. Nel recupero verificare anche l’arrivo in ADX. |
+| `COMPLETED_WITH_FAILED` | Elaborazione terminata con candidati `UNRESOLVED` in almeno una giornata. Gli altri candidati e le giornate successive vengono elaborati. Analizzare gli item irrisolti. |
 | `FAILED` | Recupero bloccato: analizzare item e log prima di creare altri job. |
 | `NOT_STARTED` | Discovery della giornata non ancora avviata. |
-| `DISCOVERING` / `DISCOVERED` | Discovery in corso / terminata. |
+| `DISCOVERING` / `DISCOVERED` | Discovery in corso / terminata senza irrisolti. |
+| `DISCOVERED_WITH_FAILED` | Discovery terminata con almeno un candidato irrisolto. Non blocca gli altri recuperi o le giornate successive. |
 
 ### Item e invio
 
@@ -85,7 +87,7 @@ Gli item si consultano in `fdrrecoveryitems`, cercando il `jobId` e la giornata 
 |---|---|
 | `ABSENT` | Almeno una pubblicazione associata al candidato è assente in ADX per la giornata; vengono recuperate soltanto quelle assenti. |
 | `PRESENT_UNVERIFIED` |    Tutte le pubblicazioni selezionate risultano presenti. Il controllo non verifica la completezza di tutti i relativi pagamenti. |
-| `UNRESOLVED` | Sorgente non determinabile o non utilizzabile: nessun invio per l’item. Leggere `UnresolvedReason` e `DiagnosticDetails`. |
+| `UNRESOLVED` | Sorgente non determinabile o non utilizzabile: nessun invio per l’item. Gli altri item e le giornate successive vengono elaborati. Leggere `UnresolvedReason` e `DiagnosticDetails`. |
 | `PENDING` / `SENDING` | Invio da avviare / tentativo avviato. Se persiste, controllare log e stato del worker. |
 | `SENT` | Event Hub ha confermato l’invio; attendere e verificare l’ingestione ADX. |
 | `SKIPPED_PRESENT` | Al controllo prima dell’invio sono stati trovati eventi in ADX; invio saltato. |
@@ -103,7 +105,7 @@ Per gli item con più pubblicazioni XML, i dettagli delle sorgenti e dei rispett
 | `CONFLICTING_SESSION` | XML originali compatibili con la stessa sessione hanno contenuti decompressi differenti. Analizzare i blob coinvolti: nessuna copia viene scelta arbitrariamente. |
 | `CONFLICTING_ORIGINS` | Risultano originali sia il JSON FDR3 sia gli XML compatibili. Verificare i metadati elaborate delle sorgenti. |
 | `ORIGIN_UNDETERMINED` | Non è stata individuata alcuna sorgente originale utilizzabile. Non viene effettuato fallback su copie con elaborate=false. |
-| `METADATA_UNRESOLVED` / `INCONSISTENT_REPORT` | Leggere il dettaglio: metadati mancanti/non validi, identità discordante o numero di pagamenti incoerente. Correggere la causa sulla sorgente. |
+| `METADATA_UNRESOLVED` / `INCONSISTENT_REPORT` | Leggere il dettaglio: metadati mancanti/non validi o identità discordante tra contenitore e rendiconto XML. |
 | `UNCERTAIN` o `SENDING` persistente | Correlare item di esecuzione e log tramite `jobId`, giornata e `flowId`; controllare tentativo, batch/eventi confermati e pagamenti effettivamente presenti in ADX. |
 | Event Hub `server-busy` / `50002` / `102` | Throttling durante la pubblicazione: controllare capacità e metriche del namespace, traffico concorrente, retry ed esiti degli item. Non avviare job duplicati per accelerare; se serve sospendere, usare pause. Un invio incerto richiede l’analisi prevista per `UNCERTAIN`. |
 | Job fermo o `FAILED` | Verificare log del worker, errori verso PostgreSQL/Storage/ADX/Event Hub, riavvii e consumo CPU/memoria. `updatedAt` da solo non misura l’avanzamento di ogni pagina. |
@@ -111,7 +113,7 @@ Per gli item con più pubblicazioni XML, i dettagli delle sorgenti e dei rispett
 | HTTP `409` | Transizione non consentita, aggiornamento concorrente o formato job incompatibile. Rileggere lo stato e analizzare il messaggio. |
 | HTTP `503` / `500` | Recupero reale disabilitato / errore del servizio: controllare configurazione e log. |
 
-Un dry-run può terminare con item unresolved; un recupero reale può fallire dopo aver già inviato altri item. Dopo aver corretto la causa, una **nuova discovery** richiede un nuovo job: resume conserva gli item già rilevati. 
+Gli irrisolti non portano il job a `FAILED`: il job conserva `hasFailures=true` anche dopo pausa o riavvio e termina l’intervallo in `COMPLETED_WITH_FAILED`. Errori tecnici e invii `UNCERTAIN` sono bloccanti. Dopo aver corretto una causa, una **nuova discovery** richiede un nuovo job: resume conserva gli item già rilevati. I job in `FAILED` non ripartono automaticamente richiedono un nuovo job per essere rivalutati.
 
 La query di discovery deduplica le coppie `(flow_id, flow_date)` dei pagamenti della giornata, verifica l’esistenza del flusso prima del limite di pagina e legge i dettagli soltanto dei flussi selezionati. La CTE `AS MATERIALIZED` e gli `OFFSET 0` mantengono separate queste fasi. Ogni SELECT ricalcola la pagina usando `lastFlowId`. Il cursore sul solo ID presuppone ID globalmente univoci fra le partizioni.
 
@@ -182,6 +184,6 @@ in assenza della variabile, è `false`.
 - Il cursore di esecuzione avanza dopo candidati completati e viene salvato a fine pagina (massimo 100 item), in pausa e al cambio di turno. Dopo un crash si può rileggere l'ultima parte non salvata: i record di pubblicazione già `SENT` o `SKIPPED_PRESENT` impediscono un nuovo invio.
 - Un gruppo XML interrotto tra pubblicazioni viene ripreso dallo stesso candidato. Ogni sessione mantiene il proprio record di esecuzione; non vengono saltate le sessioni ancora da inviare.
 - Un invio già `SENDING` non viene interrotto dal budget ordinario. È previsto un controllo di sicurezza a 45 minuti tra eventi/batch, prima del timeout host di un'ora. Le operazioni esterne mantengono i propri timeout: il budget è cooperativo, non una garanzia contro una chiamata esterna bloccata. Un invio parziale o dall'esito incerto resta `UNCERTAIN` e richiede verifica manuale; non viene reinviato automaticamente.
-- `DISCOVERED` e `remainingCandidateCount=0` descrivono soltanto la discovery. Se ci sono invii, la giornata avanza dopo la loro conclusione. I contatori di esecuzione possono ricontare una pubblicazione condivisa tra candidati in turni diversi; l'idempotenza degli invii è gestita dai record per pubblicazione.
+- `DISCOVERED`/`DISCOVERED_WITH_FAILED` e `remainingCandidateCount=0` descrivono soltanto la discovery. Se ci sono invii, la giornata avanza dopo la loro conclusione. I contatori di esecuzione possono ricontare una pubblicazione condivisa tra candidati in turni diversi; l'idempotenza degli invii è gestita dai record per pubblicazione.
 
-Non sono richieste modifiche infrastrutturali né un nuovo job: i job `RUNNING` e i checkpoint di discovery esistenti vengono riutilizzati dopo il deploy. Non cancellare i record `EXECUTION_*` per forzare una ripartenza.
+I job `RUNNING` e i checkpoint di discovery esistenti vengono riutilizzati dopo il deploy. Non cancellare i record `EXECUTION_*` per forzare una ripartenza.

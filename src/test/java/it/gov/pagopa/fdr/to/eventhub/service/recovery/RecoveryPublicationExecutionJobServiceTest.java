@@ -275,7 +275,7 @@ class RecoveryPublicationExecutionJobServiceTest {
   @ParameterizedTest
   @EnumSource(
       value = RecoveryPublicationExecutionDayService.Status.class,
-      names = {"BLOCKED_UNRESOLVED", "BLOCKED_UNCERTAIN"})
+      names = {"BLOCKED_UNCERTAIN"})
   void shouldApplyBlockedOutcomeAsFailed(
       RecoveryPublicationExecutionDayService.Status status)
       throws Exception {
@@ -292,6 +292,22 @@ class RecoveryPublicationExecutionJobServiceTest {
         service.runOneDay(JOB_ID, lease).outcome());
 
     verify(executionStates).apply(eq(result), any());
+  }
+
+  @Test
+  void shouldAcceptCompletedDiscoveryWithFailuresAndReportTerminalJob() throws Exception {
+    stubJob(job(RecoveryJobStatus.RUNNING, false));
+    var result = stubPipeline(RecoveryPublicationExecutionDayService.Status.COMPLETED_WITH_FAILED);
+    var completedDiscovery = new RecoveryPublicationDiscoveryCheckpoint(
+        JOB_ID, DAY, 10, 1, 0, 0, 1, 1,
+        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED_WITH_FAILED);
+    when(discovery.discover(eq(JOB_ID), eq(DAY), any(), any())).thenReturn(completedDiscovery);
+    when(executionStates.apply(eq(result), any())).thenReturn(Optional.of(
+        new RecoveryJob(JOB_ID, DAY, DAY, false, RecoveryJobStatus.COMPLETED_WITH_FAILED,
+            DAY.plusDays(1), NOW, NOW, true)));
+    assertEquals(RecoveryPublicationExecutionJobService.Outcome.JOB_COMPLETED,
+        service.runOneDay(JOB_ID, lease).outcome());
+    verify(execution).execute(eq(JOB_ID), eq(DAY), any(), any());
   }
 
   @Test
@@ -389,7 +405,7 @@ class RecoveryPublicationExecutionJobServiceTest {
     boolean unresolved =
         status
             == RecoveryPublicationExecutionDayService.Status
-                .BLOCKED_UNRESOLVED;
+                .COMPLETED_WITH_FAILED;
 
     boolean uncertain =
         status
@@ -445,7 +461,8 @@ class RecoveryPublicationExecutionJobServiceTest {
         DAY,
         dryRun,
         status,
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? DAY.plusDays(1)
             : DAY,
         NOW,

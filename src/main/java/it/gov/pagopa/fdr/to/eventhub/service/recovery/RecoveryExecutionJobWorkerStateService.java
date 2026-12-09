@@ -58,7 +58,9 @@ public final class RecoveryExecutionJobWorkerStateService {
     RecoveryJobStatus targetStatus;
     LocalDate nextDate = current.nextDate();
 
-    if (isBlocked(result.status())) {
+    boolean hasFailures = current.hasFailures() || result.unresolvedPublications() > 0;
+
+    if (result.status() == RecoveryPublicationExecutionDayService.Status.BLOCKED_UNCERTAIN) {
       targetStatus =
           current.status().transitionTo(RecoveryJobStatus.FAILED);
 
@@ -77,7 +79,7 @@ public final class RecoveryExecutionJobWorkerStateService {
       targetStatus =
           nextDate.isAfter(current.dateTo())
               ? current.status().transitionTo(
-                  RecoveryJobStatus.COMPLETED)
+                  hasFailures ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED)
               : current.status();
     }
 
@@ -90,7 +92,8 @@ public final class RecoveryExecutionJobWorkerStateService {
             targetStatus,
             nextDate,
             current.createdAt(),
-            clock.instant());
+            clock.instant(),
+            hasFailures);
 
     requireOwnership.run();
 
@@ -117,17 +120,6 @@ public final class RecoveryExecutionJobWorkerStateService {
       throw new IllegalArgumentException(
           "Execution day must match the active job nextDate");
     }
-  }
-
-  private static boolean isBlocked(
-      RecoveryPublicationExecutionDayService.Status status) {
-
-    return status
-            == RecoveryPublicationExecutionDayService.Status
-                .BLOCKED_UNRESOLVED
-        || status
-            == RecoveryPublicationExecutionDayService.Status
-                .BLOCKED_UNCERTAIN;
   }
 
   private static void validateResult(
@@ -184,8 +176,8 @@ public final class RecoveryExecutionJobWorkerStateService {
         }
       }
 
-      case BLOCKED_UNRESOLVED -> {
-        if (result.unresolvedPublications() == 0) {
+      case COMPLETED_WITH_FAILED -> {
+        if (result.unresolvedPublications() == 0 || result.uncertainPublications() != 0) {
           throw new IllegalArgumentException(
               "An unresolved result must contain unresolved publications");
         }

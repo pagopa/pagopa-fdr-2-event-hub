@@ -69,10 +69,11 @@ class RecoveryPublicationJobWorkerStateServiceTest {
 
     assertEquals(
         lastDay
-            ? RecoveryJobStatus.COMPLETED
+            ? RecoveryJobStatus.COMPLETED_WITH_FAILED
             : RecoveryJobStatus.RUNNING,
         result.status());
 
+    assertTrue(result.hasFailures());
     assertEquals(current.createdAt(), result.createdAt());
     assertEquals(NOW, result.updatedAt());
 

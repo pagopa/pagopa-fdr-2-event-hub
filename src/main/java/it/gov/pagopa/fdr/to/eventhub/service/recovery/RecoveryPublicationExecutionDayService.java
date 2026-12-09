@@ -22,7 +22,7 @@ public final class RecoveryPublicationExecutionDayService {
   public enum Status {
     COMPLETED,
     PAUSED,
-    BLOCKED_UNRESOLVED,
+    COMPLETED_WITH_FAILED,
     BLOCKED_UNCERTAIN
   }
 
@@ -197,8 +197,7 @@ public final class RecoveryPublicationExecutionDayService {
 
     if (!jobId.equals(checkpoint.jobId())
         || !day.equals(checkpoint.day())
-        || checkpoint.status()
-            != RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED) {
+        || !checkpoint.completed()) {
 
       throw new IllegalStateException(
           "Execution requires completed discovery for the requested day");
@@ -449,7 +448,7 @@ public final class RecoveryPublicationExecutionDayService {
       return result(
           unresolved == 0
               ? Status.COMPLETED
-              : Status.BLOCKED_UNRESOLVED);
+              : Status.COMPLETED_WITH_FAILED);
     }
 
     private DayResult result(Status status) {

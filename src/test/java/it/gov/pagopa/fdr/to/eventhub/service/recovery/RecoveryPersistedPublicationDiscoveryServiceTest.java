@@ -521,7 +521,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
         discovery.discover(JOB_ID, DAY, () -> true, ownership);
 
     assertEquals(
-        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED,
+        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED_WITH_FAILED,
         result.status());
 
     assertEquals(2L, result.candidateCount());
@@ -711,7 +711,7 @@ class RecoveryPersistedPublicationDiscoveryServiceTest {
     assertEquals(completed, result);
 
     assertEquals(
-        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED,
+        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED_WITH_FAILED,
         result.status());
 
     assertEquals(2L, result.candidateCount());

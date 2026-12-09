@@ -104,7 +104,7 @@ class RecoveryPublicationDiscoveryCheckpointTest {
     var completed = checkpoint.completeDiscovery();
 
     assertEquals(
-        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED,
+        RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED_WITH_FAILED,
         completed.status());
 
     assertEquals(checkpoint.lastFlowId(), completed.lastFlowId());

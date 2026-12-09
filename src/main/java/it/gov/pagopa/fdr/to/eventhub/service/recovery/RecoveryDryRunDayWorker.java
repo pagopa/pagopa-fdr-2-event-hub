@@ -205,6 +205,7 @@ public final class RecoveryDryRunDayWorker {
     }
 
     return advanced.orElseThrow().status() == RecoveryJobStatus.COMPLETED
+        || advanced.orElseThrow().status() == RecoveryJobStatus.COMPLETED_WITH_FAILED
         ? Outcome.JOB_COMPLETED
         : Outcome.DAY_COMPLETED;
   }
@@ -282,8 +283,7 @@ public final class RecoveryDryRunDayWorker {
       return new DiscoveredDay(
           checkpoint.jobId(),
           checkpoint.day(),
-          checkpoint.status()
-              == RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED,
+          checkpoint.completed(),
           () -> states.completeDryRunDay(
               checkpoint, lease::requireHeld));
     };
