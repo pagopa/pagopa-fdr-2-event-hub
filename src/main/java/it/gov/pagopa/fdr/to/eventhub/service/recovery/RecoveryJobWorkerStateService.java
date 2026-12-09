@@ -162,10 +162,11 @@ public final class RecoveryJobWorkerStateService {
     var nextDate = completedDay.plusDays(1);
     boolean hasFailures = current.hasFailures() || dayHasFailures;
 
+    RecoveryJobStatus completedStatus = hasFailures
+        ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED;
     RecoveryJobStatus targetStatus =
         nextDate.isAfter(current.dateTo())
-            ? current.status().transitionTo(hasFailures
-                ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED)
+            ? current.status().transitionTo(completedStatus)
             : current.status();
 
     RecoveryJob updated =

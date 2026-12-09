@@ -76,10 +76,11 @@ public final class RecoveryExecutionJobWorkerStateService {
     } else {
       nextDate = result.day().plusDays(1);
 
+      RecoveryJobStatus completedStatus = hasFailures
+          ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED;
       targetStatus =
           nextDate.isAfter(current.dateTo())
-              ? current.status().transitionTo(
-                  hasFailures ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED)
+              ? current.status().transitionTo(completedStatus)
               : current.status();
     }
 
