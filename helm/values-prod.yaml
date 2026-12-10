@@ -2,7 +2,7 @@ microservice-chart: &microservice-chart
   namespace: "fdr"
   image:
     repository: ghcr.io/pagopa/pagopa-fdr-2-event-hub
-    tag: "1.1.5-3-PIDM-2669-fix-recovery-worker-timeout"
+    tag: "1.1.6"
     pullPolicy: Always
   # https://github.com/Azure/azure-functions-host/blob/dev/src/WebJobs.Script.WebHost/Controllers/HostController.cs
   # livenessProbe:
@@ -242,8 +242,8 @@ recovery-jobs:
   !!merge <<: *microservice-chart
   enabled: true
   deployment:
-    create: true
-    replicas: 1
+    create: false # Rendered by the parent chart to honor zero replicas.
+    replicas: 0 # Scale to 1 when recovery is needed.
   terminationGracePeriodSeconds: 120
   autoscaling:
     enable: false

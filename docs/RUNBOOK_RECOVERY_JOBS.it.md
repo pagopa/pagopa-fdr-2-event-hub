@@ -6,6 +6,10 @@ L’intervallo si riferisce alla **data dei pagamenti** e comprende entrambe le 
 
 I candidati vengono letti dal **database storico FDR3 (archive)**, dalle tabelle `payment` e `flow`, incluse le rispettive partizioni. L’archivio contiene esclusivamente flussi pubblicati: la discovery non applica un filtro sullo stato. I pagamenti sono associati ai flussi tramite `flow_id` e `flow_date`.
 
+## Attivazione del deployment
+
+Nei values Helm DEV, UAT e PROD, `recovery-jobs.deployment.replicas` è impostato a `0`, con autoscaling disabilitato. Per utilizzare le API e il worker, portare il valore a `1` nell’ambiente interessato ed eseguire il deploy; al termine delle attività riportarlo a `0`. I checkpoint rimangono in Azure Table. Prima di scalare a zero, attendere la conclusione dei job oppure metterli in pausa e verificare lo stato `PAUSED`.
+
 ## 1. Verificare una giornata
 
 Invocare **POST `/recovery/jobs`** con il body:
