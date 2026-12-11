@@ -6,9 +6,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import com.azure.messaging.eventhubs.EventHubProducerClient;
@@ -22,6 +24,7 @@ import it.gov.pagopa.fdr.to.eventhub.model.fdr1.BlobFileData;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr1.FlussoRendicontazione;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr3.Flow;
 import it.gov.pagopa.fdr.to.eventhub.parser.FDR1XmlStAXParser;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 import it.gov.pagopa.fdr.to.eventhub.util.CommonUtil;
 import it.gov.pagopa.fdr.to.eventhub.util.SampleContentFileUtil;
 import java.io.InputStream;
@@ -35,6 +38,7 @@ import java.util.logging.Logger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -42,6 +46,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
+import com.azure.storage.blob.BlobClient;
+
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
+import org.mockito.MockedConstruction;
+import static org.mockito.Mockito.mockConstruction;
+
 
 @ExtendWith({MockitoExtension.class, SystemStubsExtension.class})
 class HttpBlobRecoveryFunctionTest {
@@ -54,6 +66,8 @@ class HttpBlobRecoveryFunctionTest {
   @Mock private ExecutionContext mockContext;
   @Mock private HttpRequestMessage<Optional<String>> mockRequest;
   @Mock private FDR1XmlStAXParser mockFDR1XmlParser;
+  @Mock private BlobTagService blobTagService;
+  @Mock private BlobClient mockBlobClient;
   private HttpBlobRecoveryFunction function;
   private HttpResponseMessage.Builder mockResponseBuilder;
   private HttpResponseMessage mockResponse;
@@ -62,7 +76,7 @@ class HttpBlobRecoveryFunctionTest {
   void setUp() {
     function =
         new HttpBlobRecoveryFunction(
-            mockEventHubClientFlowTx, mockEventHubClientReportedIUV, mockFDR1XmlParser);
+            mockEventHubClientFlowTx, mockEventHubClientReportedIUV, mockFDR1XmlParser, blobTagService);
     Logger logger = mock(Logger.class);
     lenient().when(mockContext.getLogger()).thenReturn(logger);
 
@@ -187,6 +201,17 @@ class HttpBlobRecoveryFunctionTest {
     when(mockFDR1XmlParser.parseXmlStream(any(InputStream.class))).thenReturn(mockFlusso);
 
     try (MockedStatic<CommonUtil> mockedUtil = mockStatic(CommonUtil.class)) {
+
+      mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendFlowEvent", true))
+          .thenReturn(true);
+
+      mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendPaymentEvent", true))
+          .thenReturn(true);
+
       mockedUtil
           .when(() -> CommonUtil.getBlobFile(anyString(), anyString(), anyString(), any()))
           .thenReturn(mockBlobFileData);
@@ -207,8 +232,16 @@ class HttpBlobRecoveryFunctionTest {
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("container")))
           .thenReturn("fdr1-flows");
 
+      mockedUtil
+          .when(() -> CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING", "fdr1-flows", "test.xml"))
+          .thenReturn(mockBlobClient);
+
       HttpResponseMessage response = function.run(mockRequest, mockContext);
       assertEquals(HttpStatus.OK, response.getStatus());
+      verify(blobTagService)
+          .removeBlobProcessingTags(mockBlobClient, "FDR1");
+
     }
   }
 
@@ -232,6 +265,21 @@ class HttpBlobRecoveryFunctionTest {
 
     try (MockedStatic<CommonUtil> mockedUtil = mockStatic(CommonUtil.class)) {
       mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendFlowEvent", true))
+          .thenReturn(true);
+
+      mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendPaymentEvent", true))
+          .thenReturn(true);
+
+      mockedUtil
+          .when(() -> CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING", "fdr3-flows", "test.json"))
+          .thenReturn(mockBlobClient);
+
+      mockedUtil
           .when(() -> CommonUtil.getBlobFile(anyString(), anyString(), anyString(), any()))
           .thenReturn(mockBlobFileData);
       mockedUtil.when(() -> CommonUtil.validateBlobMetadata(any())).thenReturn(true);
@@ -247,13 +295,16 @@ class HttpBlobRecoveryFunctionTest {
           .thenReturn(mockResponse);
       mockedUtil
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("fileName")))
-          .thenReturn("test.xml");
+          .thenReturn("test.json");
       mockedUtil
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("container")))
           .thenReturn("fdr3-flows");
 
       HttpResponseMessage response = function.run(mockRequest, mockContext);
       assertEquals(HttpStatus.OK, response.getStatus());
+
+      verify(blobTagService)
+          .removeBlobProcessingTags(mockBlobClient, "FDR3");
     }
   }
 
@@ -279,6 +330,15 @@ class HttpBlobRecoveryFunctionTest {
 
     try (MockedStatic<CommonUtil> mockedUtil = mockStatic(CommonUtil.class)) {
       mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendFlowEvent", true))
+          .thenReturn(true);
+
+      mockedUtil
+          .when(() -> CommonUtil.getBooleanQueryParam(
+              mockRequest, "sendPaymentEvent", true))
+          .thenReturn(true);
+      mockedUtil
           .when(() -> CommonUtil.getBlobFile(anyString(), anyString(), anyString(), any()))
           .thenReturn(mockBlobFileData);
       mockedUtil.when(() -> CommonUtil.validateBlobMetadata(any())).thenReturn(true);
@@ -298,15 +358,40 @@ class HttpBlobRecoveryFunctionTest {
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("container")))
           .thenReturn("fdr1-flows");
 
+      mockedUtil
+          .when(() -> CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING",
+              "fdr1-flows",
+              "test.xml"))
+          .thenReturn(mockBlobClient);
+
       HttpResponseMessage response = function.run(mockRequest, mockContext);
+
       assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatus());
+
+      InOrder inOrder = inOrder(blobTagService);
+
+      inOrder.verify(blobTagService).updateTags(
+          mockBlobClient,
+          BlobTagService.BlobProcessingStatus.PROCESSING,
+          "FDR1");
+
+      inOrder.verify(blobTagService).updateTags(
+          mockBlobClient,
+          BlobTagService.BlobProcessingStatus.ERROR,
+          "FDR1");
+
+      inOrder.verifyNoMoreInteractions();
     }
   }
 
   @Test
   void testConstructorInitializesClients() {
 
-    try (MockedStatic<CommonUtil> mockedCommonUtil = Mockito.mockStatic(CommonUtil.class)) {
+    try (MockedStatic<CommonUtil> mockedCommonUtil =
+        Mockito.mockStatic(CommonUtil.class);
+        MockedConstruction<AppInsightTelemetryClient> mockedTelemetry =
+            mockConstruction(AppInsightTelemetryClient.class)) {
 
       // Simulate environment variables
       environmentVariables.set("EVENT_HUB_FLOWTX_CONNECTION_STRING", "fake-flowtx-conn-string");
@@ -335,6 +420,7 @@ class HttpBlobRecoveryFunctionTest {
       assertNotNull(httpBlobRecoveryFunction.getEventHubClientReportedIUV());
       assertEquals(mockClient1, httpBlobRecoveryFunction.getEventHubClientFlowTx());
       assertEquals(mockClient2, httpBlobRecoveryFunction.getEventHubClientReportedIUV());
+      assertEquals(1, mockedTelemetry.constructed().size());
     }
   }
 }

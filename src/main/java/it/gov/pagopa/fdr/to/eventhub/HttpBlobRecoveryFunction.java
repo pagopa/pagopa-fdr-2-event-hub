@@ -1,6 +1,7 @@
 package it.gov.pagopa.fdr.to.eventhub;
 
 import com.azure.messaging.eventhubs.EventHubProducerClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.azure.functions.ExecutionContext;
@@ -16,7 +17,6 @@ import it.gov.pagopa.fdr.to.eventhub.model.fdr3.Flow;
 import it.gov.pagopa.fdr.to.eventhub.parser.FDR1XmlStAXParser;
 import it.gov.pagopa.fdr.to.eventhub.util.CommonUtil;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -24,6 +24,9 @@ import java.util.Objects;
 import java.util.Optional;
 import lombok.Getter;
 import org.slf4j.LoggerFactory;
+import com.azure.storage.blob.BlobClient;
+import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 
 /** Azure Functions with Azure Http trigger. */
 public class HttpBlobRecoveryFunction {
@@ -38,6 +41,7 @@ public class HttpBlobRecoveryFunction {
   @Getter private final EventHubProducerClient eventHubClientFlowTx;
   @Getter private final EventHubProducerClient eventHubClientReportedIUV;
   private FDR1XmlStAXParser fdr1XmlParser = new FDR1XmlStAXParser();
+  private final BlobTagService blobTagService;
 
   public HttpBlobRecoveryFunction() {
     this.eventHubClientFlowTx =
@@ -49,15 +53,21 @@ public class HttpBlobRecoveryFunction {
         CommonUtil.createEventHubClient(
             System.getenv("EVENT_HUB_REPORTEDIUV_CONNECTION_STRING"),
             System.getenv("EVENT_HUB_REPORTEDIUV_NAME"));
+
+    this.blobTagService =
+        new BlobTagService(new AppInsightTelemetryClient());
+
   }
 
   public HttpBlobRecoveryFunction(
       EventHubProducerClient eventHubClientFlowTx,
       EventHubProducerClient eventHubClientReportedIUV,
-      FDR1XmlStAXParser fdr1XmlParser) {
+      FDR1XmlStAXParser fdr1XmlParser,
+      BlobTagService blobTagService) {
     this.eventHubClientFlowTx = eventHubClientFlowTx;
     this.eventHubClientReportedIUV = eventHubClientReportedIUV;
     this.fdr1XmlParser = fdr1XmlParser;
+    this.blobTagService = blobTagService;
   }
 
   @FunctionName("HTTPBlobRecovery")
@@ -80,7 +90,13 @@ public class HttpBlobRecoveryFunction {
     boolean sendPaymentEvents = CommonUtil.getBooleanQueryParam(request, "sendPaymentEvent", true);
 
     try {
-      JsonNode jsonNode = objectMapper.readTree(request.getBody().get());
+      JsonNode jsonNode;
+
+      try {
+        jsonNode = objectMapper.readTree(request.getBody().get());
+      } catch (JsonProcessingException e) {
+        return CommonUtil.badRequest(request, "Invalid JSON format");
+      }
 
       String fileName = CommonUtil.getJsonField(jsonNode, JSON_FILENAME);
       String container = CommonUtil.getJsonField(jsonNode, JSON_CONTAINER);
@@ -110,58 +126,89 @@ public class HttpBlobRecoveryFunction {
                 "The file %s in container %s is missing required metadata", fileName, container));
       }
 
-      boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
+      boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
 
-      try (InputStream decompressedStream =
-          isValidGzipFile
-              ? CommonUtil.decompressGzip(fileData.getFileContent())
-              : new ByteArrayInputStream(fileData.getFileContent())) {
+      if (fullRecovery) {
+        updateProcessingTags(
+            container,
+            fileName,
+            BlobTagService.BlobProcessingStatus.PROCESSING);
+      }
 
-        boolean eventBatchSent;
-        String flowName;
-        if (fdr1Container.equals(container)) {
+      try {
+        boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
 
-          context
-              .getLogger()
-              .info(() -> "Retrieving and sending data on EventHub from FdR1 container.");
-          FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
-          flusso.setMetadata(fileData.getMetadata());
-          flowName = flusso.getIdentificativoFlusso();
-          eventBatchSent =
-              CommonUtil.processXmlBlobAndSendToEventHub(
-                  eventHubClientFlowTx,
-                  eventHubClientReportedIUV,
-                  flusso,
-                  logger,
-                  sendFlowEvent,
-                  sendPaymentEvents);
+        try (InputStream decompressedStream =
+            isValidGzipFile
+                ? CommonUtil.decompressGzip(fileData.getFileContent())
+                : new ByteArrayInputStream(fileData.getFileContent())) {
 
-        } else {
+          boolean eventBatchSent;
+          String flowName;
+          if (fdr1Container.equals(container)) {
 
-          context
-              .getLogger()
-              .info(() -> "Retrieving and sending data on EventHub from FdR3 container.");
-          Flow flusso = CommonUtil.parseJSON(decompressedStream);
-          flusso.setMetadata(fileData.getMetadata());
-          flowName = flusso.getFdr();
-          eventBatchSent =
-              CommonUtil.processJsonBlobAndSendToEventHub(
-                  eventHubClientFlowTx,
-                  eventHubClientReportedIUV,
-                  flusso,
-                  logger,
-                  sendFlowEvent,
-                  sendPaymentEvents);
+            context
+                .getLogger()
+                .info(() -> "Retrieving and sending data on EventHub from FdR1 container.");
+            FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
+            flusso.setMetadata(fileData.getMetadata());
+            flowName = flusso.getIdentificativoFlusso();
+            eventBatchSent =
+                CommonUtil.processXmlBlobAndSendToEventHub(
+                    eventHubClientFlowTx,
+                    eventHubClientReportedIUV,
+                    flusso,
+                    logger,
+                    sendFlowEvent,
+                    sendPaymentEvents);
+
+          } else {
+
+            context
+                .getLogger()
+                .info(() -> "Retrieving and sending data on EventHub from FdR3 container.");
+            Flow flusso = CommonUtil.parseJSON(decompressedStream);
+            flusso.setMetadata(fileData.getMetadata());
+            flowName = flusso.getFdr();
+            eventBatchSent =
+                CommonUtil.processJsonBlobAndSendToEventHub(
+                    eventHubClientFlowTx,
+                    eventHubClientReportedIUV,
+                    flusso,
+                    logger,
+                    sendFlowEvent,
+                    sendPaymentEvents);
+          }
+
+          if (!eventBatchSent) {
+            if (fullRecovery) {
+              updateProcessingTags(
+                  container,
+                  fileName,
+                  BlobTagService.BlobProcessingStatus.ERROR);
+            }
+            return CommonUtil.serviceUnavailable(
+                request,
+                String.format(
+                    "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
+                        + " %s]",
+                    flowName, fileName, container));
+          }
+
+          if (fullRecovery) {
+            cleanupProcessingTags(container, fileName);
+          }
+        }
+      } catch (Exception e) {
+
+        if (fullRecovery) {
+          updateProcessingTags(
+              container,
+              fileName,
+              BlobTagService.BlobProcessingStatus.ERROR);
         }
 
-        if (!eventBatchSent) {
-          return CommonUtil.serviceUnavailable(
-              request,
-              String.format(
-                  "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
-                      + " %s]",
-                  flowName, fileName, container));
-        }
+        throw e;
       }
 
       return CommonUtil.ok(
@@ -169,11 +216,54 @@ public class HttpBlobRecoveryFunction {
           String.format(
               "Processed recovery request for file: %s in container: %s", fileName, container));
 
-    } catch (IOException e) {
-      return CommonUtil.badRequest(request, "Invalid JSON format");
     } catch (Exception e) {
       logger.error("[HTTP FDR] Unexpected error", e);
       return CommonUtil.serverError(request, "Internal Server Error");
+    }
+  }
+
+  private void cleanupProcessingTags(String container, String fileName) {
+
+    String fdrType =
+        fdr1Container.equals(container) ? "FDR1" : "FDR3";
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING",
+              container,
+              fileName);
+
+      blobTagService.removeBlobProcessingTags(blobClient, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to clean processing tags for blob {} in container {}",
+          fdrType,
+          fileName,
+          container,
+          e);
+    }
+  }
+
+  private void updateProcessingTags(
+      String container,
+      String fileName,
+      BlobTagService.BlobProcessingStatus status) {
+
+    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING", container, fileName);
+
+      blobTagService.updateTags(blobClient, status, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to update processing tags for blob {} in container {}",
+          fdrType, fileName, container, e);
     }
   }
 }
