@@ -1,6 +1,7 @@
 package it.gov.pagopa.fdr.to.eventhub;
 
 import com.azure.messaging.eventhubs.EventHubProducerClient;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.azure.functions.ExecutionContext;
@@ -103,7 +104,13 @@ public class HttpMassiveBlobRecoveryFunction {
     boolean sendPaymentEvents = CommonUtil.getBooleanQueryParam(request, "sendPaymentEvent", true);
 
     try {
-      JsonNode jsonNode = objectMapper.readTree(requestBodyOpt.get());
+      JsonNode jsonNode;
+
+      try {
+        jsonNode = objectMapper.readTree(requestBodyOpt.get());
+      } catch (JsonProcessingException e) {
+        return CommonUtil.badRequest(request, "Invalid JSON format");
+      }
 
       String fileName = CommonUtil.getJsonField(jsonNode, JSON_FILENAME);
       String container = CommonUtil.getJsonField(jsonNode, JSON_CONTAINER);
@@ -169,8 +176,6 @@ public class HttpMassiveBlobRecoveryFunction {
 
       return processedResultResponse(request, container, filesToProcess, filteredErrors);
 
-    } catch (IOException e) {
-      return CommonUtil.badRequest(request, "Invalid JSON format");
     } catch (IllegalArgumentException e) {
       return CommonUtil.badRequest(request, e.getMessage());
     } catch (Exception e) {
@@ -231,54 +236,88 @@ public class HttpMassiveBlobRecoveryFunction {
       throws IOException, SAXException, XMLStreamException {
 
     String error = "";
-    boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
-    try (InputStream decompressedStream =
-        isValidGzipFile
-            ? CommonUtil.decompressGzip(fileData.getFileContent())
-            : new ByteArrayInputStream(fileData.getFileContent())) {
 
-      boolean eventBatchSent;
-      String flowName;
+    boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
 
-      if (fdr1Container.equals(container)) {
-        logger.info("Processing data from FdR1 container.");
-        FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
-        flusso.setMetadata(fileData.getMetadata());
-        flowName = flusso.getIdentificativoFlusso();
-        eventBatchSent =
-            CommonUtil.processXmlBlobAndSendToEventHub(
-                eventHubClientFlowTx,
-                eventHubClientReportedIUV,
-                flusso,
-                logger,
-                sendFlowEvent,
-                sendPaymentEvents);
-      } else {
-        logger.info("Processing data from FdR3 container.");
-        Flow flusso = CommonUtil.parseJSON(decompressedStream);
-        flusso.setMetadata(fileData.getMetadata());
-        flowName = flusso.getFdr();
-        eventBatchSent =
-            CommonUtil.processJsonBlobAndSendToEventHub(
-                eventHubClientFlowTx,
-                eventHubClientReportedIUV,
-                flusso,
-                logger,
-                sendFlowEvent,
-                sendPaymentEvents);
+    if (fullRecovery) {
+      updateProcessingTags(
+          container,
+          fileData.getFileName(),
+          BlobTagService.BlobProcessingStatus.PROCESSING);
+    }
+    try {
+      boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
+
+      try (InputStream decompressedStream =
+          isValidGzipFile
+              ? CommonUtil.decompressGzip(fileData.getFileContent())
+              : new ByteArrayInputStream(fileData.getFileContent())) {
+
+        boolean eventBatchSent;
+        String flowName;
+
+        if (fdr1Container.equals(container)) {
+          logger.info("Processing data from FdR1 container.");
+          FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
+          flusso.setMetadata(fileData.getMetadata());
+          flowName = flusso.getIdentificativoFlusso();
+          eventBatchSent =
+              CommonUtil.processXmlBlobAndSendToEventHub(
+                  eventHubClientFlowTx,
+                  eventHubClientReportedIUV,
+                  flusso,
+                  logger,
+                  sendFlowEvent,
+                  sendPaymentEvents);
+        } else {
+          logger.info("Processing data from FdR3 container.");
+          Flow flusso = CommonUtil.parseJSON(decompressedStream);
+          flusso.setMetadata(fileData.getMetadata());
+          flowName = flusso.getFdr();
+          eventBatchSent =
+              CommonUtil.processJsonBlobAndSendToEventHub(
+                  eventHubClientFlowTx,
+                  eventHubClientReportedIUV,
+                  flusso,
+                  logger,
+                  sendFlowEvent,
+                  sendPaymentEvents);
+        }
+
+        if (!eventBatchSent) {
+          error =
+              String.format(
+                  "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
+                      + " %s]",
+                  flowName, fileData.getFileName(), container);
+          if (fullRecovery) {
+            updateProcessingTags(
+                container,
+                fileData.getFileName(),
+                BlobTagService.BlobProcessingStatus.ERROR);
+          }
+        } else if (fullRecovery) {
+          // Remove processing tags only after successful full recovery
+          cleanupProcessingTags(container, fileData.getFileName());
+        }
       }
 
-      if (!eventBatchSent) {
-        error =
-            String.format(
-                "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
-                    + " %s]",
-                flowName, fileData.getFileName(), container);
-      } else if (sendFlowEvent && sendPaymentEvents) {
-        // Remove processing tags only after successful full recovery
-        cleanupProcessingTags(container, fileData.getFileName());
+    } catch (IOException | SAXException | XMLStreamException | RuntimeException e) {
+
+      if (fullRecovery) {
+        updateProcessingTags(
+            container,
+            fileData.getFileName(),
+            BlobTagService.BlobProcessingStatus.ERROR);
       }
 
+      logger.error(
+          "[HTTP FDR] Recovery failed for blob {} in container {}",
+          fileData.getFileName(),
+          container,
+          e);
+
+      throw e;
     }
 
     return error;
@@ -307,6 +346,27 @@ public class HttpMassiveBlobRecoveryFunction {
     } catch (Exception e) {
       logger.error(
           "[{}] Failed to clean processing tags for blob {} in container {}",
+          fdrType, fileName, container, e);
+    }
+  }
+
+  private void updateProcessingTags(
+      String container,
+      String fileName,
+      BlobTagService.BlobProcessingStatus status) {
+
+    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              FDR_SA_CONNECTION_STRING, container, fileName);
+
+      blobTagService.updateTags(blobClient, status, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to update processing tags for blob {} in container {}",
           fdrType, fileName, container, e);
     }
   }

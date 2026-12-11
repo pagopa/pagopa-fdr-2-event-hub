@@ -5,11 +5,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import com.azure.messaging.eventhubs.EventHubProducerClient;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -491,15 +493,37 @@ class HttpMassiveBlobRecoveryFunctionTest {
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("dateTo")))
           .thenReturn("2025-04-05");
 
+      mockedUtil
+          .when(() -> CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING",
+              "fdr1-flows",
+              "test.xml"))
+          .thenReturn(mockBlobClient);
+
       HttpResponseMessage response = function.run(mockRequest, mockContext);
 
       assertEquals(HttpStatus.MULTI_STATUS, response.getStatus());
-      verifyNoInteractions(blobTagService);
+
+      InOrder inOrder = inOrder(blobTagService);
+
+      inOrder.verify(blobTagService).updateTags(
+          mockBlobClient,
+          BlobTagService.BlobProcessingStatus.PROCESSING,
+          "FDR1");
+
+      inOrder.verify(blobTagService).updateTags(
+          mockBlobClient,
+          BlobTagService.BlobProcessingStatus.ERROR,
+          "FDR1");
+
+      inOrder.verifyNoMoreInteractions();
+
       mockedUtil.verify(
           () -> CommonUtil.getBlobClient(
-              anyString(), anyString(), anyString()),
-          never());
-
+              "FDR_SA_CONNECTION_STRING",
+              "fdr1-flows",
+              "test.xml"),
+          times(2));
     }
   }
 
@@ -703,6 +727,15 @@ class HttpMassiveBlobRecoveryFunctionTest {
               any(HttpRequestMessage.class), anyString()))
           .thenReturn(mockResponse);
 
+      BlobClient failedBlobClient = mock(BlobClient.class);
+
+      mockedUtil
+          .when(() -> CommonUtil.getBlobClient(
+              "FDR_SA_CONNECTION_STRING",
+              "fdr1-flows",
+              "test-failure.xml"))
+          .thenReturn(failedBlobClient);
+
       HttpResponseMessage response =
           function.run(mockRequest, mockContext);
 
@@ -718,17 +751,28 @@ class HttpMassiveBlobRecoveryFunctionTest {
               any(), any(), eq(failedFlusso), any(),
               eq(true), eq(true)));
 
-      verify(blobTagService)
-          .removeBlobProcessingTags(mockBlobClient, "FDR1");
+      InOrder inOrder = inOrder(blobTagService);
 
-      verifyNoMoreInteractions(blobTagService);
+      inOrder.verify(blobTagService).updateTags(
+          mockBlobClient,
+          BlobTagService.BlobProcessingStatus.PROCESSING,
+          "FDR1");
 
-      mockedUtil.verify(
-          () -> CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING",
-              "fdr1-flows",
-              "test-failure.xml"),
-          never());
+      inOrder.verify(blobTagService).removeBlobProcessingTags(
+          mockBlobClient,
+          "FDR1");
+
+      inOrder.verify(blobTagService).updateTags(
+          failedBlobClient,
+          BlobTagService.BlobProcessingStatus.PROCESSING,
+          "FDR1");
+
+      inOrder.verify(blobTagService).updateTags(
+          failedBlobClient,
+          BlobTagService.BlobProcessingStatus.ERROR,
+          "FDR1");
+
+      inOrder.verifyNoMoreInteractions();
     }
   }
 
@@ -807,6 +851,7 @@ class HttpMassiveBlobRecoveryFunctionTest {
               any(HttpRequestMessage.class), anyString()))
           .thenReturn(mockResponse);
 
+
       HttpResponseMessage response =
           function.run(mockRequest, mockContext);
 
@@ -820,7 +865,8 @@ class HttpMassiveBlobRecoveryFunctionTest {
           () -> CommonUtil.getBlobClient(
               "FDR_SA_CONNECTION_STRING",
               "fdr1-flows",
-              "test.xml"));
+              "test.xml"),
+          times(2));
 
       verifyNoInteractions(blobTagService);
     }
