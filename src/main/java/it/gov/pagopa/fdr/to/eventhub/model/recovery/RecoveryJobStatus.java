@@ -6,6 +6,7 @@ public enum RecoveryJobStatus {
   PAUSING,
   PAUSED,
   COMPLETED,
+  COMPLETED_WITH_FAILED,
   FAILED;
 
   public boolean canTransitionTo(RecoveryJobStatus target) {
@@ -16,10 +17,10 @@ public enum RecoveryJobStatus {
     return switch (this) {
       case PENDING -> target == RUNNING || target == PAUSED || target == FAILED;
       case RUNNING ->
-          target == PAUSING || target == COMPLETED || target == FAILED;
+          target == PAUSING || target == COMPLETED || target == COMPLETED_WITH_FAILED || target == FAILED;
       case PAUSING -> target == PAUSED || target == FAILED;
       case PAUSED -> target == PENDING;
-      case COMPLETED, FAILED -> false;
+      case COMPLETED, COMPLETED_WITH_FAILED, FAILED -> false;
     };
   }
 

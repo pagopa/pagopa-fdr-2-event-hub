@@ -242,8 +242,8 @@ recovery-jobs:
   !!merge <<: *microservice-chart
   enabled: true
   deployment:
-    create: true
-    replicas: 1
+    create: false # Rendered by the parent chart to honor zero replicas.
+    replicas: 0 # Scale to 1 when recovery is needed.
   terminationGracePeriodSeconds: 120
   autoscaling:
     enable: false

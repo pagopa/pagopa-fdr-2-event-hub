@@ -45,6 +45,27 @@ public final class RecoveryJobWorkerStateService {
         requireOwnership);
   }
 
+  public void touchRunning(UUID jobId, Runnable requireOwnership) {
+    requireOwnership.run();
+    var stored = repository.find(jobId).orElseThrow();
+    requireOwnership.run();
+    var current = stored.job();
+    if (current.status() != RecoveryJobStatus.RUNNING) return;
+    var updated =
+        new RecoveryJob(
+            current.jobId(),
+            current.dateFrom(),
+            current.dateTo(),
+            current.dryRun(),
+            current.status(),
+            current.nextDate(),
+            current.createdAt(),
+            clock.instant(),
+            current.hasFailures());
+    repository.update(updated, stored.etag());
+    requireOwnership.run();
+  }
+
   public Optional<RecoveryJob> acknowledgePause(UUID jobId) {
     return acknowledgePause(jobId, () -> {});
   }
@@ -82,6 +103,7 @@ public final class RecoveryJobWorkerStateService {
     return advanceDryRunDay(
         checkpoint.jobId(),
         checkpoint.day(),
+        false,
         requireOwnership);
   }
 
@@ -92,8 +114,7 @@ public final class RecoveryJobWorkerStateService {
     Objects.requireNonNull(checkpoint, "checkpoint is required");
     Objects.requireNonNull(requireOwnership, REQUIRE_OWNERSHIP_REQUIRED);
 
-    if (checkpoint.status()
-        != RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED) {
+    if (!checkpoint.completed()) {
       throw new IllegalArgumentException(
           "Discovery must be completed before advancing the job");
     }
@@ -101,12 +122,14 @@ public final class RecoveryJobWorkerStateService {
     return advanceDryRunDay(
         checkpoint.jobId(),
         checkpoint.day(),
+        checkpoint.unresolvedCandidateCount() > 0,
         requireOwnership);
   }
 
   private Optional<RecoveryJob> advanceDryRunDay(
       UUID jobId,
       LocalDate completedDay,
+      boolean dayHasFailures,
       Runnable requireOwnership) {
 
     Objects.requireNonNull(requireOwnership, REQUIRE_OWNERSHIP_REQUIRED);
@@ -137,10 +160,13 @@ public final class RecoveryJobWorkerStateService {
     }
 
     var nextDate = completedDay.plusDays(1);
+    boolean hasFailures = current.hasFailures() || dayHasFailures;
 
+    RecoveryJobStatus completedStatus = hasFailures
+        ? RecoveryJobStatus.COMPLETED_WITH_FAILED : RecoveryJobStatus.COMPLETED;
     RecoveryJobStatus targetStatus =
         nextDate.isAfter(current.dateTo())
-            ? current.status().transitionTo(RecoveryJobStatus.COMPLETED)
+            ? current.status().transitionTo(completedStatus)
             : current.status();
 
     RecoveryJob updated =
@@ -152,7 +178,8 @@ public final class RecoveryJobWorkerStateService {
             targetStatus,
             nextDate,
             current.createdAt(),
-            clock.instant());
+            clock.instant(),
+            hasFailures);
 
     requireOwnership.run();
     repository.update(updated, stored.etag());
@@ -193,7 +220,8 @@ public final class RecoveryJobWorkerStateService {
             current.status().transitionTo(targetStatus),
             current.nextDate(),
             current.createdAt(),
-            clock.instant());
+            clock.instant(),
+            current.hasFailures());
 
     requireOwnership.run();
     repository.update(updated, stored.etag());

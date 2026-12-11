@@ -12,8 +12,8 @@ import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryPublicationExec
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryPublicationExecutionTableMapper;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryBlobDecompressor;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryExecutionJobWorkerStateService;
-import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryFdr1PaymentEventReader;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryFdr1PayloadDecoder;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryFdr1PaymentEventReader;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryFdr3PaymentEventReader;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryJobWorkerStateService;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.RecoveryPaymentEventPublisher;
@@ -99,7 +99,9 @@ public final class RecoveryExecutionComponentsFactory {
                 tables.items(),
                 new RecoveryPublicationDiscoveryItemTableMapper()),
             executions,
-            pageSize);
+            pageSize,
+            new it.gov.pagopa.fdr.to.eventhub.repository.recovery
+                .RecoveryExecutionCheckpointRepository(tables.items()));
 
     return new RecoveryPublicationExecutionJobService(
         discovery.jobs(),

@@ -132,9 +132,7 @@ public final class RecoveryFdr1PaymentEventReader {
             "FDR1 envelope differs from the selected publication");
       }
 
-      if (!envelope.name().equals(report.name())
-          || report.declaredPaymentCount()
-              != report.observedPaymentCount()) {
+      if (!envelope.name().equals(report.name())) {
 
         throw new IOException(
             "FDR1 inner report is inconsistent");
