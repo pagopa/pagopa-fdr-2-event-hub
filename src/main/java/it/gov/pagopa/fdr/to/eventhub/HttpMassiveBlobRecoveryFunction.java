@@ -32,7 +32,6 @@ import javax.xml.stream.XMLStreamException;
 import lombok.Getter;
 import org.slf4j.LoggerFactory;
 import org.xml.sax.SAXException;
-import com.azure.storage.blob.BlobClient;
 import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 
@@ -240,7 +239,7 @@ public class HttpMassiveBlobRecoveryFunction {
     boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
 
     if (fullRecovery) {
-      updateProcessingTags(
+      blobTagService.updateTags(
           container,
           fileData.getFileName(),
           BlobTagService.BlobProcessingStatus.PROCESSING);
@@ -291,21 +290,21 @@ public class HttpMassiveBlobRecoveryFunction {
                       + " %s]",
                   flowName, fileData.getFileName(), container);
           if (fullRecovery) {
-            updateProcessingTags(
+            blobTagService.updateTags(
                 container,
                 fileData.getFileName(),
                 BlobTagService.BlobProcessingStatus.ERROR);
           }
         } else if (fullRecovery) {
           // Remove processing tags only after successful full recovery
-          cleanupProcessingTags(container, fileData.getFileName());
+          blobTagService.removeBlobProcessingTags(container, fileData.getFileName());
         }
       }
 
     } catch (IOException | SAXException | XMLStreamException | RuntimeException e) {
 
       if (fullRecovery) {
-        updateProcessingTags(
+        blobTagService.updateTags(
             container,
             fileData.getFileName(),
             BlobTagService.BlobProcessingStatus.ERROR);
@@ -325,44 +324,4 @@ public class HttpMassiveBlobRecoveryFunction {
           "Invalid date format for value: " + dateStr + ". Expected yyyy-MM-dd");
     }
   }
-
-  private void cleanupProcessingTags(String container, String fileName) {
-
-    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
-
-    try {
-      BlobClient blobClient =
-          CommonUtil.getBlobClient(
-              FDR_SA_CONNECTION_STRING, container, fileName);
-
-      blobTagService.removeBlobProcessingTags(blobClient, fdrType);
-
-    } catch (Exception e) {
-      logger.error(
-          "[{}] Failed to clean processing tags for blob {} in container {}",
-          fdrType, fileName, container, e);
-    }
-  }
-
-  private void updateProcessingTags(
-      String container,
-      String fileName,
-      BlobTagService.BlobProcessingStatus status) {
-
-    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
-
-    try {
-      BlobClient blobClient =
-          CommonUtil.getBlobClient(
-              FDR_SA_CONNECTION_STRING, container, fileName);
-
-      blobTagService.updateTags(blobClient, status, fdrType);
-
-    } catch (Exception e) {
-      logger.error(
-          "[{}] Failed to update processing tags for blob {} in container {}",
-          fdrType, fileName, container, e);
-    }
-  }
-
 }

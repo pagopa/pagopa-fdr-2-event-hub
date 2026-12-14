@@ -11,6 +11,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import it.gov.pagopa.fdr.to.eventhub.util.CommonUtil;
 
 public class BlobTagService {
 
@@ -34,6 +35,13 @@ public class BlobTagService {
       LoggerFactory.getLogger(BlobTagService.class);
 
   private static final String NOT_SET = "NOT_SET";
+
+  private static final String FDR_SA_CONNECTION_STRING =
+      "FDR_SA_CONNECTION_STRING";
+
+  private final String fdr1Container =
+      System.getenv().getOrDefault(
+          "BLOB_STORAGE_FDR1_CONTAINER", "fdr1-flows");
 
   private final AppInsightTelemetryClient aiTelemetryClient;
 
@@ -206,5 +214,50 @@ public class BlobTagService {
 
   private Map<String, String> getBlobTags(BlobClient blobClient) {
     return new HashMap<>(blobClient.getTags());
+  }
+
+  public void updateTags(
+      String container,
+      String fileName,
+      BlobProcessingStatus status) {
+
+    String fdrType = resolveFdrType(container);
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              FDR_SA_CONNECTION_STRING, container, fileName);
+
+      updateTags(blobClient, status, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to update processing tags for blob {} in container {}",
+          fdrType, fileName, container, e);
+    }
+  }
+
+  public void removeBlobProcessingTags(
+      String container,
+      String fileName) {
+
+    String fdrType = resolveFdrType(container);
+
+    try {
+      BlobClient blobClient =
+          CommonUtil.getBlobClient(
+              FDR_SA_CONNECTION_STRING, container, fileName);
+
+      removeBlobProcessingTags(blobClient, fdrType);
+
+    } catch (Exception e) {
+      logger.error(
+          "[{}] Failed to clean processing tags for blob {} in container {}",
+          fdrType, fileName, container, e);
+    }
+  }
+
+  private String resolveFdrType(String container) {
+    return fdr1Container.equals(container) ? "FDR1" : "FDR3";
   }
 }

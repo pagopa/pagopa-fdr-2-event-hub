@@ -24,7 +24,6 @@ import java.util.Objects;
 import java.util.Optional;
 import lombok.Getter;
 import org.slf4j.LoggerFactory;
-import com.azure.storage.blob.BlobClient;
 import it.gov.pagopa.fdr.to.eventhub.client.AppInsightTelemetryClient;
 import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 
@@ -130,7 +129,7 @@ public class HttpBlobRecoveryFunction {
       boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
 
       if (fullRecovery) {
-        updateProcessingTags(
+        blobTagService.updateTags(
             container,
             fileName,
             BlobTagService.BlobProcessingStatus.PROCESSING);
@@ -183,7 +182,7 @@ public class HttpBlobRecoveryFunction {
 
           if (!eventBatchSent) {
             if (fullRecovery) {
-              updateProcessingTags(
+              blobTagService.updateTags(
                   container,
                   fileName,
                   BlobTagService.BlobProcessingStatus.ERROR);
@@ -197,13 +196,13 @@ public class HttpBlobRecoveryFunction {
           }
 
           if (fullRecovery) {
-            cleanupProcessingTags(container, fileName);
+            blobTagService.removeBlobProcessingTags(container, fileName);
           }
         }
       } catch (Exception e) {
 
         if (fullRecovery) {
-          updateProcessingTags(
+          blobTagService.updateTags(
               container,
               fileName,
               BlobTagService.BlobProcessingStatus.ERROR);
@@ -220,51 +219,6 @@ public class HttpBlobRecoveryFunction {
     } catch (Exception e) {
       logger.error("[HTTP FDR] Unexpected error", e);
       return CommonUtil.serverError(request, "Internal Server Error");
-    }
-  }
-
-  private void cleanupProcessingTags(String container, String fileName) {
-
-    String fdrType =
-        fdr1Container.equals(container) ? "FDR1" : "FDR3";
-
-    try {
-      BlobClient blobClient =
-          CommonUtil.getBlobClient(
-              FDR_SA_CONNECTION_STRING,
-              container,
-              fileName);
-
-      blobTagService.removeBlobProcessingTags(blobClient, fdrType);
-
-    } catch (Exception e) {
-      logger.error(
-          "[{}] Failed to clean processing tags for blob {} in container {}",
-          fdrType,
-          fileName,
-          container,
-          e);
-    }
-  }
-
-  private void updateProcessingTags(
-      String container,
-      String fileName,
-      BlobTagService.BlobProcessingStatus status) {
-
-    String fdrType = fdr1Container.equals(container) ? "FDR1" : "FDR3";
-
-    try {
-      BlobClient blobClient =
-          CommonUtil.getBlobClient(
-              FDR_SA_CONNECTION_STRING, container, fileName);
-
-      blobTagService.updateTags(blobClient, status, fdrType);
-
-    } catch (Exception e) {
-      logger.error(
-          "[{}] Failed to update processing tags for blob {} in container {}",
-          fdrType, fileName, container, e);
     }
   }
 }

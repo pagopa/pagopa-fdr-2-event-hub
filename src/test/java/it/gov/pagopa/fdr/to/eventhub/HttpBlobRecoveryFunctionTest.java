@@ -46,7 +46,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import uk.org.webcompere.systemstubs.environment.EnvironmentVariables;
 import uk.org.webcompere.systemstubs.jupiter.SystemStub;
 import uk.org.webcompere.systemstubs.jupiter.SystemStubsExtension;
-import com.azure.storage.blob.BlobClient;
 
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -67,7 +66,6 @@ class HttpBlobRecoveryFunctionTest {
   @Mock private HttpRequestMessage<Optional<String>> mockRequest;
   @Mock private FDR1XmlStAXParser mockFDR1XmlParser;
   @Mock private BlobTagService blobTagService;
-  @Mock private BlobClient mockBlobClient;
   private HttpBlobRecoveryFunction function;
   private HttpResponseMessage.Builder mockResponseBuilder;
   private HttpResponseMessage mockResponse;
@@ -232,15 +230,10 @@ class HttpBlobRecoveryFunctionTest {
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("container")))
           .thenReturn("fdr1-flows");
 
-      mockedUtil
-          .when(() -> CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING", "fdr1-flows", "test.xml"))
-          .thenReturn(mockBlobClient);
-
       HttpResponseMessage response = function.run(mockRequest, mockContext);
       assertEquals(HttpStatus.OK, response.getStatus());
       verify(blobTagService)
-          .removeBlobProcessingTags(mockBlobClient, "FDR1");
+          .removeBlobProcessingTags("fdr1-flows", "test.xml");
 
     }
   }
@@ -275,11 +268,6 @@ class HttpBlobRecoveryFunctionTest {
           .thenReturn(true);
 
       mockedUtil
-          .when(() -> CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING", "fdr3-flows", "test.json"))
-          .thenReturn(mockBlobClient);
-
-      mockedUtil
           .when(() -> CommonUtil.getBlobFile(anyString(), anyString(), anyString(), any()))
           .thenReturn(mockBlobFileData);
       mockedUtil.when(() -> CommonUtil.validateBlobMetadata(any())).thenReturn(true);
@@ -304,7 +292,7 @@ class HttpBlobRecoveryFunctionTest {
       assertEquals(HttpStatus.OK, response.getStatus());
 
       verify(blobTagService)
-          .removeBlobProcessingTags(mockBlobClient, "FDR3");
+          .removeBlobProcessingTags("fdr3-flows", "test.json");
     }
   }
 
@@ -358,13 +346,6 @@ class HttpBlobRecoveryFunctionTest {
           .when(() -> CommonUtil.getJsonField(any(JsonNode.class), eq("container")))
           .thenReturn("fdr1-flows");
 
-      mockedUtil
-          .when(() -> CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING",
-              "fdr1-flows",
-              "test.xml"))
-          .thenReturn(mockBlobClient);
-
       HttpResponseMessage response = function.run(mockRequest, mockContext);
 
       assertEquals(HttpStatus.SERVICE_UNAVAILABLE, response.getStatus());
@@ -372,14 +353,14 @@ class HttpBlobRecoveryFunctionTest {
       InOrder inOrder = inOrder(blobTagService);
 
       inOrder.verify(blobTagService).updateTags(
-          mockBlobClient,
-          BlobTagService.BlobProcessingStatus.PROCESSING,
-          "FDR1");
+          "fdr1-flows",
+          "test.xml",
+          BlobTagService.BlobProcessingStatus.PROCESSING);
 
       inOrder.verify(blobTagService).updateTags(
-          mockBlobClient,
-          BlobTagService.BlobProcessingStatus.ERROR,
-          "FDR1");
+          "fdr1-flows",
+          "test.xml",
+          BlobTagService.BlobProcessingStatus.ERROR);
 
       inOrder.verifyNoMoreInteractions();
     }
