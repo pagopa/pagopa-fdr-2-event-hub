@@ -311,12 +311,6 @@ public class HttpMassiveBlobRecoveryFunction {
             BlobTagService.BlobProcessingStatus.ERROR);
       }
 
-      logger.error(
-          "[HTTP FDR] Recovery failed for blob {} in container {}",
-          fileData.getFileName(),
-          container,
-          e);
-
       throw e;
     }
 

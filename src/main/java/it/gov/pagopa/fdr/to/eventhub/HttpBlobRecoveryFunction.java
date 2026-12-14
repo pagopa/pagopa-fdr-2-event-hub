@@ -31,6 +31,7 @@ import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
 /** Azure Functions with Azure Http trigger. */
 public class HttpBlobRecoveryFunction {
 
+  public static final String FDR_SA_CONNECTION_STRING = "FDR_SA_CONNECTION_STRING";
   private final org.slf4j.Logger logger = LoggerFactory.getLogger(HttpBlobRecoveryFunction.class);
 
   private static final ObjectMapper objectMapper = new ObjectMapper();
@@ -89,14 +90,14 @@ public class HttpBlobRecoveryFunction {
     boolean sendFlowEvent = CommonUtil.getBooleanQueryParam(request, "sendFlowEvent", true);
     boolean sendPaymentEvents = CommonUtil.getBooleanQueryParam(request, "sendPaymentEvent", true);
 
+    JsonNode jsonNode;
     try {
-      JsonNode jsonNode;
+      jsonNode = objectMapper.readTree(request.getBody().get());
+    } catch (JsonProcessingException e) {
+      return CommonUtil.badRequest(request, "Invalid JSON format");
+    }
 
-      try {
-        jsonNode = objectMapper.readTree(request.getBody().get());
-      } catch (JsonProcessingException e) {
-        return CommonUtil.badRequest(request, "Invalid JSON format");
-      }
+    try {
 
       String fileName = CommonUtil.getJsonField(jsonNode, JSON_FILENAME);
       String container = CommonUtil.getJsonField(jsonNode, JSON_CONTAINER);
@@ -112,7 +113,7 @@ public class HttpBlobRecoveryFunction {
           fileName);
 
       BlobFileData fileData =
-          CommonUtil.getBlobFile("FDR_SA_CONNECTION_STRING", container, fileName, logger);
+          CommonUtil.getBlobFile(FDR_SA_CONNECTION_STRING, container, fileName, logger);
 
       if (Objects.isNull(fileData)) {
         return CommonUtil.notFound(
@@ -230,7 +231,7 @@ public class HttpBlobRecoveryFunction {
     try {
       BlobClient blobClient =
           CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING",
+              FDR_SA_CONNECTION_STRING,
               container,
               fileName);
 
@@ -256,7 +257,7 @@ public class HttpBlobRecoveryFunction {
     try {
       BlobClient blobClient =
           CommonUtil.getBlobClient(
-              "FDR_SA_CONNECTION_STRING", container, fileName);
+              FDR_SA_CONNECTION_STRING, container, fileName);
 
       blobTagService.updateTags(blobClient, status, fdrType);
 
