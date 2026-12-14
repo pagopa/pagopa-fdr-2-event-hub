@@ -15,6 +15,8 @@ import it.gov.pagopa.fdr.to.eventhub.exception.EventHubException;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr1.FlussoRendicontazione;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr3.Flow;
 import it.gov.pagopa.fdr.to.eventhub.parser.FDR1XmlStAXParser;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService;
+import it.gov.pagopa.fdr.to.eventhub.service.recovery.BlobTagService.BlobProcessingStatus;
 import it.gov.pagopa.fdr.to.eventhub.util.CommonUtil;
 import it.gov.pagopa.fdr.to.eventhub.util.ErrorCodes;
 import java.io.InputStream;
@@ -27,6 +29,8 @@ import lombok.Getter;
 import org.slf4j.LoggerFactory;
 
 public class BlobProcessingFunction {
+
+  private final BlobTagService blobTagService;
 
   private final org.slf4j.Logger logger = LoggerFactory.getLogger(BlobProcessingFunction.class);
 
@@ -65,6 +69,9 @@ public class BlobProcessingFunction {
     }
   }
 
+
+
+
   public BlobProcessingFunction() {
     this.eventHubClientFlowTx =
         ClientsHolder.EVENT_HUB_CLIENT_FLOW_TX;
@@ -73,6 +80,8 @@ public class BlobProcessingFunction {
         ClientsHolder.EVENT_HUB_CLIENT_REPORTED_IUV;
 
     this.aiTelemetryClient = ClientsHolder.AI_TELEMETRY_CLIENT;
+
+    this.blobTagService = new BlobTagService(this.aiTelemetryClient);
   }
 
 
@@ -81,11 +90,13 @@ public class BlobProcessingFunction {
       EventHubProducerClient eventHubClientFlowTx,
       EventHubProducerClient eventHubClientReportedIUV,
       AppInsightTelemetryClient aiTelemetryClient,
-      FDR1XmlStAXParser fdr1XmlParser) {
+      FDR1XmlStAXParser fdr1XmlParser,
+      BlobTagService blobTagService) {
     this.eventHubClientFlowTx = eventHubClientFlowTx;
     this.eventHubClientReportedIUV = eventHubClientReportedIUV;
     this.aiTelemetryClient = aiTelemetryClient;
     this.fdr1XmlParser = fdr1XmlParser;
+    this.blobTagService = blobTagService;
   }
 
   @FunctionName("ProcessFDR1BlobFiles")
@@ -99,7 +110,6 @@ public class BlobProcessingFunction {
           @BindingName("Metadata") Map<String, String> blobMetadata,
           final ExecutionContext context) {
 
-
     int retryIndex = context.getRetryContext() == null ? -1 : context.getRetryContext().getRetrycount();
 
     // checks for the presence of the necessary metadata
@@ -107,7 +117,7 @@ public class BlobProcessingFunction {
       logBlobMetadata(blobName, blobMetadata, "FDR1");
       return; // Skip execution
     }
-
+    blobTagService.updateTags(blobClient, BlobProcessingStatus.PROCESSING, "FDR1");
     logger.info(
             "[FDR1] Triggered at: {} for Blob container: {}, name: {}",
             LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
@@ -150,9 +160,11 @@ public class BlobProcessingFunction {
                   LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
                   fdr1Container,
                   blobName);
+          blobTagService.removeBlobProcessingTags(blobClient,  "FDR1");
         }
       }
       else {
+        blobTagService.updateTags(blobClient, BlobProcessingStatus.ERROR, "FDR1");
         String exceptionDetails =
                 getExceptionDetails(
                         ErrorCodes.FDR1_E1_1.getCode(),
@@ -164,6 +176,7 @@ public class BlobProcessingFunction {
       }
 
     } catch (Exception e) {
+      blobTagService.updateTags(blobClient, BlobProcessingStatus.ERROR, "FDR1");
       String exceptionDetails =
               getExceptionDetails(
                       ErrorCodes.FDR1_E1.getCode(),
@@ -185,6 +198,7 @@ public class BlobProcessingFunction {
     }
   }
 
+
   @FunctionName("ProcessFDR3BlobFiles")
   public void processFDR3BlobFiles(
       @BlobTrigger(
@@ -203,6 +217,8 @@ public class BlobProcessingFunction {
       logBlobMetadata(blobName, blobMetadata, "FDR3");
       return; // Skip execution
     }
+
+    blobTagService.updateTags(blobClient, BlobProcessingStatus.PROCESSING, "FDR3");
 
     logger.info(
         "[FDR3] Triggered at: {} for Blob container: {}, name: {}",
@@ -245,9 +261,11 @@ public class BlobProcessingFunction {
                   LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS),
                   fdr3Container,
                   blobName);
+          blobTagService.removeBlobProcessingTags(blobClient, "FDR3");
         }
       }
       else {
+        blobTagService.updateTags(blobClient, BlobProcessingStatus.ERROR,  "FDR3");
         String exceptionDetails =
                 getExceptionDetails(
                         ErrorCodes.FDR3_E1_1.getCode(),
@@ -258,6 +276,7 @@ public class BlobProcessingFunction {
         this.aiTelemetryClient.createCustomEventForAlert(ErrorCodes.FDR3_E1_1, exceptionDetails, null);
       }
     } catch (Exception  e) {
+      blobTagService.updateTags(blobClient, BlobProcessingStatus.ERROR,  "FDR3");
       String exceptionDetails =
           getExceptionDetails(
               ErrorCodes.FDR3_E1.getCode(),
@@ -295,4 +314,5 @@ public class BlobProcessingFunction {
         blobMetadata != null
             && "false".equalsIgnoreCase(blobMetadata.get("elaborate")));
   }
+
 }

@@ -152,9 +152,8 @@ public class CommonUtil {
   public static BlobFileData getBlobFile(
       String storageEnvVar, String containerName, String blobName, Logger logger) {
     try {
-      BlobContainerClient containerClient =
-          blobServiceClientWrapper.getBlobContainerClient(storageEnvVar, containerName);
-      BlobClient blobClient = containerClient.getBlobClient(blobName);
+      BlobClient blobClient =
+          getBlobClient(storageEnvVar, containerName, blobName);
 
       if (Boolean.FALSE.equals(blobClient.exists())) {
         logger.error("Blob not found: {}", blobName);
@@ -511,4 +510,17 @@ public class CommonUtil {
       return false;
     }
   }
+
+  public static BlobClient getBlobClient(
+      String storageEnvVar,
+      String containerName,
+      String blobName) {
+
+    BlobContainerClient containerClient =
+        blobServiceClientWrapper.getBlobContainerClient(
+            storageEnvVar, containerName);
+
+    return containerClient.getBlobClient(blobName);
+  }
+
 }
