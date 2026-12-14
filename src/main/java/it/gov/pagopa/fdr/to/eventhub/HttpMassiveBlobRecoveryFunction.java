@@ -102,14 +102,14 @@ public class HttpMassiveBlobRecoveryFunction {
     boolean sendFlowEvent = CommonUtil.getBooleanQueryParam(request, "sendFlowEvent", true);
     boolean sendPaymentEvents = CommonUtil.getBooleanQueryParam(request, "sendPaymentEvent", true);
 
+    JsonNode jsonNode;
     try {
-      JsonNode jsonNode;
+      jsonNode = objectMapper.readTree(requestBodyOpt.get());
+    } catch (JsonProcessingException e) {
+      return CommonUtil.badRequest(request, "Invalid JSON format");
+    }
 
-      try {
-        jsonNode = objectMapper.readTree(requestBodyOpt.get());
-      } catch (JsonProcessingException e) {
-        return CommonUtil.badRequest(request, "Invalid JSON format");
-      }
+    try {
 
       String fileName = CommonUtil.getJsonField(jsonNode, JSON_FILENAME);
       String container = CommonUtil.getJsonField(jsonNode, JSON_CONTAINER);
