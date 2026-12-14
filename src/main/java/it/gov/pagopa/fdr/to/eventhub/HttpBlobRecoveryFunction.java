@@ -11,6 +11,7 @@ import com.microsoft.azure.functions.HttpResponseMessage;
 import com.microsoft.azure.functions.annotation.AuthorizationLevel;
 import com.microsoft.azure.functions.annotation.FunctionName;
 import com.microsoft.azure.functions.annotation.HttpTrigger;
+import it.gov.pagopa.fdr.to.eventhub.exception.recovery.BlobRecoveryException;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr1.BlobFileData;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr1.FlussoRendicontazione;
 import it.gov.pagopa.fdr.to.eventhub.model.fdr3.Flow;
@@ -148,7 +149,7 @@ public class HttpBlobRecoveryFunction {
       String fileName,
       BlobFileData fileData,
       boolean sendFlowEvent,
-      boolean sendPaymentEvents) throws Exception {
+      boolean sendPaymentEvents) {
 
     boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
 
@@ -232,7 +233,7 @@ public class HttpBlobRecoveryFunction {
             BlobTagService.BlobProcessingStatus.ERROR);
       }
 
-      throw e;
+      throw new BlobRecoveryException(e);
     }
 
     return CommonUtil.ok(
