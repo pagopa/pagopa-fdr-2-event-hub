@@ -126,99 +126,118 @@ public class HttpBlobRecoveryFunction {
                 "The file %s in container %s is missing required metadata", fileName, container));
       }
 
-      boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
-
-      if (fullRecovery) {
-        blobTagService.updateTags(
-            container,
-            fileName,
-            BlobTagService.BlobProcessingStatus.PROCESSING);
-      }
-
-      try {
-        boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
-
-        try (InputStream decompressedStream =
-            isValidGzipFile
-                ? CommonUtil.decompressGzip(fileData.getFileContent())
-                : new ByteArrayInputStream(fileData.getFileContent())) {
-
-          boolean eventBatchSent;
-          String flowName;
-          if (fdr1Container.equals(container)) {
-
-            context
-                .getLogger()
-                .info(() -> "Retrieving and sending data on EventHub from FdR1 container.");
-            FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
-            flusso.setMetadata(fileData.getMetadata());
-            flowName = flusso.getIdentificativoFlusso();
-            eventBatchSent =
-                CommonUtil.processXmlBlobAndSendToEventHub(
-                    eventHubClientFlowTx,
-                    eventHubClientReportedIUV,
-                    flusso,
-                    logger,
-                    sendFlowEvent,
-                    sendPaymentEvents);
-
-          } else {
-
-            context
-                .getLogger()
-                .info(() -> "Retrieving and sending data on EventHub from FdR3 container.");
-            Flow flusso = CommonUtil.parseJSON(decompressedStream);
-            flusso.setMetadata(fileData.getMetadata());
-            flowName = flusso.getFdr();
-            eventBatchSent =
-                CommonUtil.processJsonBlobAndSendToEventHub(
-                    eventHubClientFlowTx,
-                    eventHubClientReportedIUV,
-                    flusso,
-                    logger,
-                    sendFlowEvent,
-                    sendPaymentEvents);
-          }
-
-          if (!eventBatchSent) {
-            if (fullRecovery) {
-              blobTagService.updateTags(
-                  container,
-                  fileName,
-                  BlobTagService.BlobProcessingStatus.ERROR);
-            }
-            return CommonUtil.serviceUnavailable(
-                request,
-                String.format(
-                    "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
-                        + " %s]",
-                    flowName, fileName, container));
-          }
-
-          if (fullRecovery) {
-            blobTagService.removeBlobProcessingTags(container, fileName);
-          }
-        }
-      } catch (Exception e) {
-
-        if (fullRecovery) {
-          blobTagService.updateTags(
-              container,
-              fileName,
-              BlobTagService.BlobProcessingStatus.ERROR);
-        }
-
-        throw e;
-      }
-
-      return CommonUtil.ok(
+      return processBlob(
           request,
-          String.format(
-              "Processed recovery request for file: %s in container: %s", fileName, container));
+          context,
+          container,
+          fileName,
+          fileData,
+          sendFlowEvent,
+          sendPaymentEvents);
 
     } catch (Exception e) {
       logger.error("[HTTP FDR] Unexpected error", e);
       return CommonUtil.serverError(request, "Internal Server Error");
     }
+  }
+
+  private HttpResponseMessage processBlob(
+      HttpRequestMessage<Optional<String>> request,
+      ExecutionContext context,
+      String container,
+      String fileName,
+      BlobFileData fileData,
+      boolean sendFlowEvent,
+      boolean sendPaymentEvents) throws Exception {
+
+    boolean fullRecovery = sendFlowEvent && sendPaymentEvents;
+
+    if (fullRecovery) {
+      blobTagService.updateTags(
+          container,
+          fileName,
+          BlobTagService.BlobProcessingStatus.PROCESSING);
+    }
+
+    try {
+      boolean isValidGzipFile = CommonUtil.isGzip(fileData.getFileContent());
+
+      try (InputStream decompressedStream =
+          isValidGzipFile
+              ? CommonUtil.decompressGzip(fileData.getFileContent())
+              : new ByteArrayInputStream(fileData.getFileContent())) {
+
+        boolean eventBatchSent;
+        String flowName;
+        if (fdr1Container.equals(container)) {
+
+          context
+              .getLogger()
+              .info(() -> "Retrieving and sending data on EventHub from FdR1 container.");
+          FlussoRendicontazione flusso = fdr1XmlParser.parseXmlStream(decompressedStream);
+          flusso.setMetadata(fileData.getMetadata());
+          flowName = flusso.getIdentificativoFlusso();
+          eventBatchSent =
+              CommonUtil.processXmlBlobAndSendToEventHub(
+                  eventHubClientFlowTx,
+                  eventHubClientReportedIUV,
+                  flusso,
+                  logger,
+                  sendFlowEvent,
+                  sendPaymentEvents);
+
+        } else {
+
+          context
+              .getLogger()
+              .info(() -> "Retrieving and sending data on EventHub from FdR3 container.");
+          Flow flusso = CommonUtil.parseJSON(decompressedStream);
+          flusso.setMetadata(fileData.getMetadata());
+          flowName = flusso.getFdr();
+          eventBatchSent =
+              CommonUtil.processJsonBlobAndSendToEventHub(
+                  eventHubClientFlowTx,
+                  eventHubClientReportedIUV,
+                  flusso,
+                  logger,
+                  sendFlowEvent,
+                  sendPaymentEvents);
+        }
+
+        if (!eventBatchSent) {
+          if (fullRecovery) {
+            blobTagService.updateTags(
+                container,
+                fileName,
+                BlobTagService.BlobProcessingStatus.ERROR);
+          }
+          return CommonUtil.serviceUnavailable(
+              request,
+              String.format(
+                  "EventHub failed to confirm batch processing for flow ID %s [file %s, container"
+                  + " %s]",
+                  flowName, fileName, container));
+        }
+
+        if (fullRecovery) {
+          blobTagService.removeBlobProcessingTags(container, fileName);
+        }
+      }
+    } catch (Exception e) {
+
+      if (fullRecovery) {
+        blobTagService.updateTags(
+            container,
+            fileName,
+            BlobTagService.BlobProcessingStatus.ERROR);
+      }
+
+      throw e;
+    }
+
+    return CommonUtil.ok(
+        request,
+        String.format(
+            "Processed recovery request for file: %s in container: %s", fileName, container));
   }
 }
