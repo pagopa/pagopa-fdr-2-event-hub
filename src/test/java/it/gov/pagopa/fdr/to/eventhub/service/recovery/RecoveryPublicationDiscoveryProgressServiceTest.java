@@ -60,7 +60,8 @@ class RecoveryPublicationDiscoveryProgressServiceTest {
 
     var result = service.find(JOB_ID, DAY).orElseThrow();
 
-    assertEquals(status.name(), result.status().name());
+    assertEquals(checkpoint.completed() ? "DISCOVERED_WITH_FAILED" : status.name(),
+        result.status().name());
     assertEquals(3L, result.candidateCount());
     assertEquals(1L, result.absentCandidateCount());
     assertEquals(1L, result.presentCandidateCount());

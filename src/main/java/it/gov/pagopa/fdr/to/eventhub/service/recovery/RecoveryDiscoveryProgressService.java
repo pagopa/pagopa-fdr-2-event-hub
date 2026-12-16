@@ -15,7 +15,8 @@ public final class RecoveryDiscoveryProgressService {
   public enum DiscoveryStatus {
     NOT_STARTED,
     DISCOVERING,
-    DISCOVERED
+    DISCOVERED,
+    DISCOVERED_WITH_FAILED
   }
 
   public record DailyProgress(
@@ -111,7 +112,9 @@ public final class RecoveryDiscoveryProgressService {
                   return new DailyProgress(
                       jobId,
                       day,
-                      DiscoveryStatus.valueOf(checkpoint.status().name()),
+                      checkpoint.completed() && checkpoint.unresolvedCandidateCount() > 0
+                          ? DiscoveryStatus.DISCOVERED_WITH_FAILED
+                          : DiscoveryStatus.valueOf(checkpoint.status().name()),
                       checkpoint.candidateCount(),
                       checkpoint.absentCandidateCount(),
                       checkpoint.presentCandidateCount(),

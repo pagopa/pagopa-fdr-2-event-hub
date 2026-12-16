@@ -74,7 +74,8 @@ public final class RecoveryJobService {
             current.status().transitionTo(target),
             current.nextDate(),
             current.createdAt(),
-            clock.instant());
+            clock.instant(),
+            current.hasFailures());
 
     repository.update(updated, stored.etag());
 
@@ -86,7 +87,7 @@ public final class RecoveryJobService {
       case PENDING -> RecoveryJobStatus.PAUSED;
       case RUNNING -> RecoveryJobStatus.PAUSING;
       case PAUSING, PAUSED -> status;
-      case COMPLETED, FAILED ->
+      case COMPLETED, COMPLETED_WITH_FAILED, FAILED ->
            throw new RecoveryJobStateConflictException(
               "Cannot pause recovery job in status " + status);
     };
@@ -96,7 +97,7 @@ public final class RecoveryJobService {
     return switch (status) {
       case PAUSED -> RecoveryJobStatus.PENDING;
       case PENDING, RUNNING -> status;
-      case PAUSING, COMPLETED, FAILED ->
+      case PAUSING, COMPLETED, COMPLETED_WITH_FAILED, FAILED ->
            throw new RecoveryJobStateConflictException(
               "Cannot resume recovery job in status " + status);
     };

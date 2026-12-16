@@ -50,7 +50,8 @@ class RecoveryJobControlServiceTest {
     LocalDate to = LocalDate.of(2026, 10, 31);
 
     LocalDate next =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? to.plusDays(1)
             : LocalDate.of(2026, 10, 3);
 

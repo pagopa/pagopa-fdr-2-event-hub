@@ -7,8 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -27,9 +28,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.api.Test;
 
 class RecoveryPublicationBatchServiceTest {
 
@@ -51,6 +52,40 @@ class RecoveryPublicationBatchServiceTest {
   private final RecoveryFlowCandidate first = candidate(1L);
   private final RecoveryFlowCandidate second = candidate(2L);
   private final RecoveryFlowCandidate third = candidate(3L);
+
+  @Test
+  void shouldCompareInspectedPrefixBeforeYieldInsteadOfRepeatingSourceInspections()
+      throws Exception {
+    var ticker = new java.util.concurrent.atomic.AtomicLong();
+    when(sourceInspector.inspect(first))
+        .thenAnswer(
+            invocation -> {
+              ticker.set(java.time.Duration.ofSeconds(1).toNanos());
+              return evidence(first);
+            });
+    var inspection = evidence(first);
+    var source =
+        new RecoveryPublicationSource(
+            first,
+            new RecoveryBlobSnapshot("fdr3-flows", first.blobName(), "etag", 100, Map.of()),
+            RecoveryPublicationSource.SourceType.FDR3_JSON,
+            UUID.randomUUID().toString(),
+            Instant.parse("2026-10-05T10:31:35Z"));
+    when(sourceSelector.select(inspection))
+        .thenReturn(new RecoveryPublicationSourceSelector.Selected(source, inspection));
+    when(presenceService.compare(DAY, List.of(source)))
+        .thenReturn(
+            List.of(comparison(source, RecoveryPublicationPresenceIndex.Presence.ABSENT, 0)));
+    try (var slice =
+        new RecoveryWorkSlice(
+            ticker::get, java.time.Duration.ofSeconds(1), java.time.Duration.ofSeconds(5))) {
+      var result = service.compare(DAY, List.of(first, second));
+      assertEquals(1, result.size());
+      assertEquals(first, result.get(0).candidate());
+    }
+    verify(sourceInspector, never()).inspect(second);
+    verify(presenceService).compare(DAY, List.of(source));
+  }
 
   @ParameterizedTest
   @ValueSource(ints = {5000, 10000})

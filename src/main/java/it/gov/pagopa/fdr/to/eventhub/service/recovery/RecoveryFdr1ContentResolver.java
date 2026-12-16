@@ -108,9 +108,7 @@ public final class RecoveryFdr1ContentResolver {
       }
 
       if (!Objects.equals(
-              source.envelope().name(), source.report().name())
-          || source.report().declaredPaymentCount()
-              != source.report().observedPaymentCount()) {
+              source.envelope().name(), source.report().name())) {
         return List.of();
       }
 

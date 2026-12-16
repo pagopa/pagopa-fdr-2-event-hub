@@ -78,6 +78,21 @@ class RecoveryFdr1PaymentEventReaderTest {
   private final RecoveryFdr1PaymentEventReader reader =
       reader(64 * 1024, 64 * 1024);
 
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 100})
+  void shouldReadActualPaymentsRegardlessOfDeclaredTotal(int declared) throws Exception {
+    var source = source(metadata());
+    String xml = inner().replace("<numeroTotalePagamenti>3</numeroTotalePagamenti>",
+        "<numeroTotalePagamenti>" + declared + "</numeroTotalePagamenti>");
+    stubXml(source, outer(xml));
+    try (var events = reader.read(DAY, source)) {
+      var actual = events.toList();
+      assertEquals(List.of("IUV-1", "IUV-2"),
+          actual.stream().map(event -> event.getIuv()).toList());
+      assertEquals(SESSION_ID, actual.get(0).getUniqueId());
+    }
+  }
+
   @Test
   void shouldPrepareOnlyRequestedDayWithOriginalIdentity()
       throws Exception {
@@ -118,7 +133,6 @@ class RecoveryFdr1PaymentEventReaderTest {
   @ParameterizedTest
   @ValueSource(strings = {
       "WRONG_NAME",
-      "WRONG_COUNT",
       "WRONG_EVENT_DATE"
   })
   void shouldRejectInconsistentReport(String scenario)
@@ -130,10 +144,6 @@ class RecoveryFdr1PaymentEventReaderTest {
     report = switch (scenario) {
       case "WRONG_NAME" ->
           report.replace(FLOW_NAME, "another-flow");
-      case "WRONG_COUNT" ->
-          report.replace(
-              "<numeroTotalePagamenti>3",
-              "<numeroTotalePagamenti>4");
       case "WRONG_EVENT_DATE" ->
           report.replace(
               INNER_DATE,
@@ -257,7 +267,7 @@ class RecoveryFdr1PaymentEventReaderTest {
   }
 
   @Test
-  void shouldRejectInconsistentReportWhenReadingAllPayments()
+  void shouldReadAllActualPaymentsWhenDeclaredTotalDiffers()
       throws Exception {
 
     var source = source(metadata());
@@ -268,9 +278,9 @@ class RecoveryFdr1PaymentEventReaderTest {
 
     stubXml(source, outer(report));
 
-    assertThrows(
-        IOException.class,
-        () -> reader.readAll(source));
+    try (var events = reader.readAll(source)) {
+      assertEquals(3L, events.count());
+    }
   }
 
   @Test

@@ -191,7 +191,8 @@ class RecoveryJobDryRunProgressTest {
       RecoveryJobStatus status) {
 
     LocalDate nextDate =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? DATE_TO.plusDays(1)
             : DATE_FROM;
 

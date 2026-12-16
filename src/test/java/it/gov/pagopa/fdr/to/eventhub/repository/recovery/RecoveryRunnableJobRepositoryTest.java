@@ -70,7 +70,8 @@ class RecoveryRunnableJobRepositoryTest {
       boolean dryRun) {
 
     LocalDate nextDate =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? DAY.plusDays(1)
             : DAY;
 

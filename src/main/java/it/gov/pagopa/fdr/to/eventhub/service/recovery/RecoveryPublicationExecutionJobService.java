@@ -4,7 +4,6 @@ import com.microsoft.azure.kusto.data.exceptions.DataClientException;
 import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryJob;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryJobStatus;
-import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryCheckpoint;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryJobRepository;
 import java.io.IOException;
 import java.sql.SQLException;
@@ -146,8 +145,7 @@ public final class RecoveryPublicationExecutionJobService {
           "Discovery returned a checkpoint for another job or day");
     }
 
-    if (checkpoint.status()
-            != RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED
+    if (!checkpoint.completed()
         || !shouldContinue(jobId, day, lease)) {
 
       return acknowledgePause(jobId, lease);
@@ -157,7 +155,7 @@ public final class RecoveryPublicationExecutionJobService {
         execution.execute(
             jobId,
             day,
-            () -> shouldContinue(jobId, day, lease),
+            new RecoveryJobContinuation(() -> shouldContinue(jobId, day, lease)),
             lease::requireHeld);
 
     lease.requireHeld();
@@ -241,7 +239,7 @@ public final class RecoveryPublicationExecutionJobService {
   private static Outcome outcomeOf(RecoveryJobStatus status) {
     return switch (status) {
       case RUNNING -> Outcome.DAY_COMPLETED;
-      case COMPLETED -> Outcome.JOB_COMPLETED;
+      case COMPLETED, COMPLETED_WITH_FAILED -> Outcome.JOB_COMPLETED;
       case PAUSED -> Outcome.PAUSED;
       case FAILED -> Outcome.FAILED;
       default -> throw new IllegalStateException(

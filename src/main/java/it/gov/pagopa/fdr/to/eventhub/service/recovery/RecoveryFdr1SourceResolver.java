@@ -91,6 +91,7 @@ public final class RecoveryFdr1SourceResolver {
         new ArrayList<>();
 
     for (var blob : blobs) {
+      RecoveryWorkSlice.requireTimeRemaining();
       inspections.add(sourceVerifier.verify(candidate, blob));
     }
 
@@ -144,8 +145,6 @@ public final class RecoveryFdr1SourceResolver {
       RecoveryFdr1SourceInspector.Inspection source) {
 
     return Objects.equals(
-            source.envelope().name(), source.report().name())
-        && source.report().declaredPaymentCount()
-            == source.report().observedPaymentCount();
+            source.envelope().name(), source.report().name());
   }
 }

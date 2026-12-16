@@ -5,7 +5,6 @@ import com.microsoft.azure.kusto.data.exceptions.DataServiceException;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryDiscoveryCheckpoint;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryJob;
 import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryJobStatus;
-import it.gov.pagopa.fdr.to.eventhub.model.recovery.RecoveryPublicationDiscoveryCheckpoint;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.RecoveryJobRepository;
 import it.gov.pagopa.fdr.to.eventhub.repository.recovery.StoredRecoveryJob;
 import java.io.IOException;
@@ -23,6 +22,7 @@ public final class RecoveryDryRunDayWorker {
 
   public enum Outcome {
     LEASE_BUSY,
+    YIELDED,
     NOT_RUN,
     STATE_CHANGED,
     DAY_COMPLETED,
@@ -129,8 +129,14 @@ public final class RecoveryDryRunDayWorker {
       return Outcome.LEASE_BUSY;
     }
 
-    try (var lease = acquired.orElseThrow()) {
-      return runWithLease(jobId, lease);
+    try (var lease = acquired.orElseThrow();
+        var slice = RecoveryWorkSlice.open()) {
+      try {
+        return runWithLease(jobId, lease);
+      } catch (RecoveryWorkSlice.Yield yielded) {
+        states.touchRunning(jobId, lease::requireHeld);
+        return Outcome.YIELDED;
+      }
     }
   }
 
@@ -198,6 +204,7 @@ public final class RecoveryDryRunDayWorker {
     }
 
     return advanced.orElseThrow().status() == RecoveryJobStatus.COMPLETED
+        || advanced.orElseThrow().status() == RecoveryJobStatus.COMPLETED_WITH_FAILED
         ? Outcome.JOB_COMPLETED
         : Outcome.DAY_COMPLETED;
   }
@@ -275,8 +282,7 @@ public final class RecoveryDryRunDayWorker {
       return new DiscoveredDay(
           checkpoint.jobId(),
           checkpoint.day(),
-          checkpoint.status()
-              == RecoveryPublicationDiscoveryCheckpoint.Status.DISCOVERED,
+          checkpoint.completed(),
           () -> states.completeDryRunDay(
               checkpoint, lease::requireHeld));
     };

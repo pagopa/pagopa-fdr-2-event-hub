@@ -14,7 +14,14 @@ public record RecoveryJob(
     RecoveryJobStatus status,
     LocalDate nextDate,
     Instant createdAt,
-    Instant updatedAt) {
+    Instant updatedAt,
+    boolean hasFailures) {
+
+  public RecoveryJob(UUID jobId, LocalDate dateFrom, LocalDate dateTo, boolean dryRun,
+      RecoveryJobStatus status, LocalDate nextDate, Instant createdAt, Instant updatedAt) {
+    this(jobId, dateFrom, dateTo, dryRun, status, nextDate, createdAt, updatedAt,
+        status == RecoveryJobStatus.COMPLETED_WITH_FAILED);
+  }
 
   public RecoveryJob {
     Objects.requireNonNull(jobId, "jobId is required");
@@ -37,10 +44,15 @@ public record RecoveryJob(
           "nextDate must be within the job range or the day after dateTo");
     }
 
-    if (status == RecoveryJobStatus.COMPLETED
+    if ((status == RecoveryJobStatus.COMPLETED || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
         && !nextDate.equals(dateTo.plusDays(1))) {
       throw new IllegalArgumentException(
           "A completed job must have nextDate equal to dateTo plus one day");
+    }
+
+    if ((status == RecoveryJobStatus.COMPLETED && hasFailures)
+        || (status == RecoveryJobStatus.COMPLETED_WITH_FAILED && !hasFailures)) {
+      throw new IllegalArgumentException("Completed job status must match its failure flag");
     }
 
     if (updatedAt.isBefore(createdAt)) {

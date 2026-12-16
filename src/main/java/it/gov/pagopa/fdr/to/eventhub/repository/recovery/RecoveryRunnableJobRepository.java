@@ -92,7 +92,7 @@ public final class RecoveryRunnableJobRepository {
   private boolean isRunnable(RecoveryJob job) {
       return (job.dryRun() || includeExecution) && switch (job.status()) {
       case PENDING, RUNNING, PAUSING -> true;
-      case PAUSED, COMPLETED, FAILED -> false;
+      case PAUSED, COMPLETED, COMPLETED_WITH_FAILED, FAILED -> false;
       };
   }
 

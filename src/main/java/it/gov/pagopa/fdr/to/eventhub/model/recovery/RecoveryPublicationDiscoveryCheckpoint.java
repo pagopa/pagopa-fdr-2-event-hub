@@ -33,7 +33,8 @@ public record RecoveryPublicationDiscoveryCheckpoint(
 
   public enum Status {
     DISCOVERING,
-    DISCOVERED
+    DISCOVERED,
+    DISCOVERED_WITH_FAILED
   }
 
   public RecoveryPublicationDiscoveryCheckpoint {
@@ -116,8 +117,12 @@ public record RecoveryPublicationDiscoveryCheckpoint(
   /**
    * The caller must first verify that PostgreSQL has no further candidates.
    */
+  public boolean completed() {
+    return status != Status.DISCOVERING;
+  }
+
   public RecoveryPublicationDiscoveryCheckpoint completeDiscovery() {
-    if (status == Status.DISCOVERED) {
+    if (completed()) {
       return this;
     }
 
@@ -130,7 +135,7 @@ public record RecoveryPublicationDiscoveryCheckpoint(
         presentCandidateCount,
         unresolvedCandidateCount,
         pageCount,
-        Status.DISCOVERED,
+        unresolvedCandidateCount == 0 ? Status.DISCOVERED : Status.DISCOVERED_WITH_FAILED,
         candidateCount);
   }
 

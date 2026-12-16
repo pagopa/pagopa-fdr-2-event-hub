@@ -60,7 +60,8 @@ class RecoveryJobWorkerStateServiceTest {
 
   private RecoveryJob job(RecoveryJobStatus status) {
     LocalDate nextDate =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? DATE_TO.plusDays(1)
             : NEXT_DATE;
 

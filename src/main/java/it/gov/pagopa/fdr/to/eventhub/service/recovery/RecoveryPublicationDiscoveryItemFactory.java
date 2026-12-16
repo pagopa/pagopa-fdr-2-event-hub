@@ -189,10 +189,6 @@ public final class RecoveryPublicationDiscoveryItemFactory {
           issues.add("FLOW_NAME_MISMATCH");
       }
 
-      if (source.report().declaredPaymentCount() != source.report().observedPaymentCount()) {
-          issues.add("PAYMENT_COUNT_MISMATCH");
-      }
-
       return String.join(",", issues);
   }
 

@@ -109,7 +109,12 @@ public final class RecoveryJobTableMapper {
     final RecoveryJob job;
 
     try {
-      job = OBJECT_MAPPER.readValue(json, RecoveryJob.class);
+      var payloadNode = OBJECT_MAPPER.readTree(json);
+      if (payloadNode instanceof com.fasterxml.jackson.databind.node.ObjectNode object
+          && !object.has("hasFailures")) {
+        object.put("hasFailures", false);
+      }
+      job = OBJECT_MAPPER.treeToValue(payloadNode, RecoveryJob.class);
     } catch (JsonProcessingException exception) {
       throw new IllegalArgumentException(
           "Invalid stored recovery job JSON", exception);

@@ -179,9 +179,8 @@ class RecoveryPublicationDiscoveryItemFactoryTest {
 
   @ParameterizedTest
   @CsvSource({
-      "flow-1,6,12,PAYMENT_COUNT_MISMATCH",
       "different-flow,6,6,FLOW_NAME_MISMATCH",
-      "different-flow,6,12,'FLOW_NAME_MISMATCH,PAYMENT_COUNT_MISMATCH'"
+      "different-flow,6,12,FLOW_NAME_MISMATCH"
   })
   void shouldDescribeInconsistentXmlReport(
       String innerName,

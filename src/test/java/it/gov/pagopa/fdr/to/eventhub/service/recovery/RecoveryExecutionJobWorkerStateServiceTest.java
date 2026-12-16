@@ -91,7 +91,7 @@ class RecoveryExecutionJobWorkerStateServiceTest {
   @ParameterizedTest
   @EnumSource(
       value = RecoveryPublicationExecutionDayService.Status.class,
-      names = {"BLOCKED_UNRESOLVED", "BLOCKED_UNCERTAIN"})
+      names = {"BLOCKED_UNCERTAIN"})
   void shouldFailBlockedJobWithoutAdvancingDay(
       RecoveryPublicationExecutionDayService.Status status) {
 
@@ -298,7 +298,8 @@ class RecoveryExecutionJobWorkerStateServiceTest {
       LocalDate dateTo) {
 
     LocalDate nextDate =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? dateTo.plusDays(1)
             : DAY;
 
@@ -324,7 +325,7 @@ class RecoveryExecutionJobWorkerStateServiceTest {
     boolean unresolved =
         status
             == RecoveryPublicationExecutionDayService.Status
-                .BLOCKED_UNRESOLVED;
+                .COMPLETED_WITH_FAILED;
 
     boolean uncertain =
         status

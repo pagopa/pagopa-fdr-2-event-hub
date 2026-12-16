@@ -55,7 +55,8 @@ class RecoveryDiscoveryJobServiceTest {
 
   private StoredRecoveryJob stored(RecoveryJobStatus status) {
     LocalDate nextDate =
-        status == RecoveryJobStatus.COMPLETED
+        (status == RecoveryJobStatus.COMPLETED
+            || status == RecoveryJobStatus.COMPLETED_WITH_FAILED)
             ? LAST_DAY.plusDays(1)
             : DAY;
 
